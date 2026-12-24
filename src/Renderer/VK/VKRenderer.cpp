@@ -82,7 +82,7 @@ bool VKRenderer::CreateFrameContexts() {
 }
 
 void VKRenderer::DestroyFrameContexts() {
-	if (!mDevice) return;
+	if (!mDevice || mDevice->GetDevice() == VK_NULL_HANDLE) return;
 
 	vkDeviceWaitIdle(mDevice->GetDevice());
 

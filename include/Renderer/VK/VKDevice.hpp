@@ -20,20 +20,30 @@ public:
 	void CleanUp();
 
 private:
-	bool SelectPhysicalDevices(VKContext* const pContext);
+	bool InitializeVulkanMemoryAllocator(VKContext* const pContext);
 
+	bool SelectPhysicalDevices(VKContext* const pContext);
 	bool CreateLogicalDevice(VKContext* const pContext);
+	bool CreateDescriptorPool();
 
 private:
 	bool bIsCleanedUp;
 
 	std::vector<std::pair<int, VkPhysicalDevice>> mCandidates;
 
-	VkPhysicalDevice mPhysicalDevice = VK_NULL_HANDLE;
-	VkDevice mDevice = VK_NULL_HANDLE;
+	VkPhysicalDevice mPhysicalDevice;
+	VkDevice mDevice;
 
-	bool mbBindlessSupported = false;
-	bool mbRaytracingSupported = false;
+	VkDescriptorPool mDescriptorPool;
+
+	VkDescriptorPool mBindlessDescriptorPool;
+	VkDescriptorSetLayout mBindlessDescriptorSetLayout;
+	VkDescriptorSet mBindlessDescriptorSet;
+
+	VmaAllocator mVmaAllocator;
+
+	bool mbBindlessSupported;
+	bool mbRaytracingSupported;
 };
 
 #include "VKDevice.inl"

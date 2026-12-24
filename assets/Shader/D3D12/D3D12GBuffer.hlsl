@@ -30,35 +30,6 @@ Texture2D<float4>               gi_AlbedoMap           : register(t0, space1);
 Texture2D<float4>               gi_NormalMap           : register(t1, space1);
 Texture2D<float>                gi_DepthForUpscale     : register(t2, space1);
 
-struct FullscreenVertex {
-    float4 Position : SV_Position;
-    float2 UV : TEXCOORD;
-};
-
-FullscreenVertex VS_Fullscreen(uint id : SV_VertexID) {
-    FullscreenVertex vertex;
-    vertex.UV = float2((id << 1) & 2, id & 2);
-    vertex.Position = float4(vertex.UV * float2(2.f, -2.f) + float2(-1.f, 1.f), 1.f, 1.f);
-    return vertex;
-}
-
-float2 PS_BackgroundVelocity(FullscreenVertex vertex) : SV_Target {
-    if (cbPass.Proj[3][3] != 0.f) return 0.f;
-
-    const float2 currentNdc = vertex.UV * float2(2.f, -2.f) + float2(-1.f, 1.f) - cbPass.JitteredOffset;
-    const float4 viewRay = mul(float4(currentNdc, 1.f, 1.f), cbPass.InvProj);
-    const float4 worldRay = mul(float4(viewRay.xyz, 0.f), cbPass.InvView);
-    const float4 previousClip = mul(worldRay, cbPass.PrevViewProj);
-    if (previousClip.w <= 1e-6f) return 0.f;
-
-    return clamp((currentNdc - previousClip.xy / previousClip.w) * float2(0.5f, -0.5f), -1.f, 1.f);
-}
-
-float PS_UpscaleDepth(FullscreenVertex vertex) : SV_Depth {
-    const float2 jitterUV = cbPass.JitteredOffset * float2(0.5f, -0.5f);
-    return gi_DepthForUpscale.SampleLevel(gsamPointClamp, vertex.UV + jitterUV, 0);
-}
-
 VERTEX_IN
 
 SKINNED_VERTEX_IN
@@ -382,5 +353,39 @@ PixelOut PS(in VertexOut pin) {
     return pout;
 }
 
+struct FullscreenVertex {
+    float4 Position : SV_Position;
+    float2 UV       : TEXCOORD;
+};
+
+FullscreenVertex VS_Fullscreen(uint id : SV_VertexID) {
+    FullscreenVertex vertex;
+    vertex.UV = float2((id << 1) & 2, id & 2);
+    vertex.Position = float4(vertex.UV * float2(2.f, -2.f) + float2(-1.f, 1.f), 1.f, 1.f);
+    return vertex;
+}
+
+float2 PS_BackgroundVelocity(FullscreenVertex vertex) : SV_Target {
+    if (cbPass.Proj[3][3] != 0.f)
+        return 0.f;
+
+    const float2 currentNdc = vertex.UV * float2(2.f, -2.f) + float2(-1.f, 1.f) - cbPass.JitteredOffset;
+    const float4 viewRay = mul(float4(currentNdc, 1.f, 1.f), cbPass.InvProj);
+    const float4 worldRay = mul(float4(viewRay.xyz, 0.f), cbPass.InvView);
+    const float4 previousClip = mul(worldRay, cbPass.PrevViewProj);
+    if (previousClip.w <= 1e-6f)
+        return 0.f;
+
+    return clamp((currentNdc - previousClip.xy / previousClip.w) * float2(0.5f, -0.5f), -1.f, 1.f);
+}
+
+float PS_UpscaleDepth(FullscreenVertex vertex) : SV_Depth {
+    const float2 jitterUV = cbPass.JitteredOffset * float2(0.5f, -0.5f);
+    return gi_DepthForUpscale.SampleLevel(gsamPointClamp, vertex.UV + jitterUV, 0);
+}
+
+float PS_CopyDepth(FullscreenVertex vertex) : SV_Target {
+    return gi_DepthForUpscale.Load(int3(int2(vertex.Position.xy), 0));
+}
 
 #endif // __D3D12GBUFFER_HLSL__

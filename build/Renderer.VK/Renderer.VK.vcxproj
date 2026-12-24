@@ -60,7 +60,7 @@
       <PreprocessorDefinitions>_VK;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(SolutionDir)include;$(SolutionDir)externs;$(SolutionDir)externs\imgui;$(SolutionDir)externs\DirectXTK12\Inc;$(SolutionDir)externs\tinygltf;$(SolutionDir)externs\FMOD\api\core\inc;$(SolutionDir)externs\VulkanSDK\1.3.250.0\Include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)include;$(SolutionDir)externs;$(SolutionDir)externs\imgui;$(SolutionDir)externs\DirectXTK12\Inc;$(SolutionDir)externs\tinygltf;$(SolutionDir)externs\FMOD\api\core\inc;$(SolutionDir)externs\VulkanSDK\1.3.250.0\Include;$(SolutionDir)externs\VulkanMemoryAllocator\include</AdditionalIncludeDirectories>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>Renderer\VK\pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(TargetName).pch</PrecompiledHeaderOutputFile>
@@ -83,7 +83,7 @@
       <PreprocessorDefinitions>_VK;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(SolutionDir)include;$(SolutionDir)externs;$(SolutionDir)externs\imgui;$(SolutionDir)externs\DirectXTK12\Inc;$(SolutionDir)externs\tinygltf;$(SolutionDir)externs\FMOD\api\core\inc;$(SolutionDir)externs\VulkanSDK\1.3.250.0\Include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)include;$(SolutionDir)externs;$(SolutionDir)externs\imgui;$(SolutionDir)externs\DirectXTK12\Inc;$(SolutionDir)externs\tinygltf;$(SolutionDir)externs\FMOD\api\core\inc;$(SolutionDir)externs\VulkanSDK\1.3.250.0\Include;$(SolutionDir)externs\VulkanMemoryAllocator\include</AdditionalIncludeDirectories>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>Renderer\VK\pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(TargetName).pch</PrecompiledHeaderOutputFile>
@@ -112,6 +112,10 @@
     <ClCompile Include="..\..\src\Renderer\VK\VKQueue.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\VKQueueManager.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\VKRenderer.cpp" />
+    <ClCompile Include="..\..\src\Renderer\VK\VKResources.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Use</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Use</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="..\..\src\Renderer\VK\VKSwapChain.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\VKUtil.cpp" />
   </ItemGroup>
@@ -122,11 +126,13 @@
     <ClInclude Include="..\..\include\Renderer\VK\VKCommandPool.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKContext.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKDevice.hpp" />
+    <ClInclude Include="..\..\include\Renderer\VK\VKEnums.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKFrameContext.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKLowRenderer.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKQueue.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKQueueManager.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKRenderer.hpp" />
+    <ClInclude Include="..\..\include\Renderer\VK\VKResources.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKSwapChain.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKUtil.hpp" />
   </ItemGroup>

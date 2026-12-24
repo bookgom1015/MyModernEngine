@@ -70,22 +70,22 @@ bool Engine::Initialize(
 	};
 
 	Logln("--------------------------------------------------------------------");
-	Logln("Processor: ", mProcessorInfo.Name.c_str());
+	Logln("Processor: {0}", mProcessorInfo.Name.c_str());
 	Logln("Instruction support:");
-	Logln("    MMX: ", YesOrNo(mProcessorInfo.SupportMMX));
-	Logln("    SSE: ", YesOrNo(mProcessorInfo.SupportSSE));
-	Logln("    SSE2: ", YesOrNo(mProcessorInfo.SupportSSE2));
-	Logln("    SSE3: ", YesOrNo(mProcessorInfo.SupportSSE3));
-	Logln("    SSSE3: ", YesOrNo(mProcessorInfo.SupportSSSE3));
-	Logln("    SSE4.1: ", YesOrNo(mProcessorInfo.SupportSSE4_1));
-	Logln("    SSE4.2: ", YesOrNo(mProcessorInfo.SupportSSE4_2));
-	Logln("    AVX: ", YesOrNo(mProcessorInfo.SupportAVX));
-	Logln("    AVX2: ", YesOrNo(mProcessorInfo.SupportAVX2));
-	Logln("    AVX512: ", YesOrNo(mProcessorInfo.SupportAVX512F && mProcessorInfo.SupportAVX512DQ && mProcessorInfo.SupportAVX512BW));
-	Logln("Physical core count: ", std::to_string(mProcessorInfo.Physical));
-	Logln("Logical core count: ", std::to_string(mProcessorInfo.Logical));
-	Logln("Total physical memory: ", std::to_string(mProcessorInfo.TotalPhysicalMemory), "MB");
-	Logln("Total virtual memory: ", std::to_string(mProcessorInfo.TotalVirtualMemory), "MB");
+	Logln("    MMX: {0}", YesOrNo(mProcessorInfo.SupportMMX));
+	Logln("    SSE: {0}", YesOrNo(mProcessorInfo.SupportSSE));
+	Logln("    SSE2: {0}", YesOrNo(mProcessorInfo.SupportSSE2));
+	Logln("    SSE3: {0}", YesOrNo(mProcessorInfo.SupportSSE3));
+	Logln("    SSSE3: {0}", YesOrNo(mProcessorInfo.SupportSSSE3));
+	Logln("    SSE4.1: {0}", YesOrNo(mProcessorInfo.SupportSSE4_1));
+	Logln("    SSE4.2: {0}", YesOrNo(mProcessorInfo.SupportSSE4_2));
+	Logln("    AVX: {0}", YesOrNo(mProcessorInfo.SupportAVX));
+	Logln("    AVX2: {0}", YesOrNo(mProcessorInfo.SupportAVX2));
+	Logln("    AVX512: {0}", YesOrNo(mProcessorInfo.SupportAVX512F && mProcessorInfo.SupportAVX512DQ && mProcessorInfo.SupportAVX512BW));
+	Logln("Physical core count: {0}", std::to_string(mProcessorInfo.Physical));
+	Logln("Logical core count: {0}", std::to_string(mProcessorInfo.Logical));
+	Logln("Total physical memory: {0} MB", std::to_string(mProcessorInfo.TotalPhysicalMemory));
+	Logln("Total virtual memory: {0} MB", std::to_string(mProcessorInfo.TotalVirtualMemory));
 	Logln("--------------------------------------------------------------------");
 #endif
 	

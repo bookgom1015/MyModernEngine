@@ -15,6 +15,7 @@ namespace GBuffer {
 			VS_Fullscreen,
 			PS_BackgroundVelocity,
 			PS_UpscaleDepth,
+			PS_CopyDepth,
 			Count
 		};
 	}
@@ -47,6 +48,7 @@ namespace GBuffer {
 			MP_GBuffer_Skinned,
 			GP_BackgroundVelocity,
 			GP_UpscaleDepth,
+			GP_CopyDepth,
 			Count
 		};
 	}
@@ -134,11 +136,71 @@ public:
 		const std::vector<D3D12RenderItem*>& skinnedRitems,
 		FLOAT ditheringMaxDist, FLOAT ditheringMinDist);
 
-	bool DrawBackgroundVelocity(D3D12FrameResource* frame, const D3D12_VIEWPORT& viewport,
-		const D3D12_RECT& scissor, GpuResource* depth, D3D12_CPU_DESCRIPTOR_HANDLE depthDsv);
-	bool UpscaleDepth(D3D12FrameResource* frame, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
-		GpuResource* source, D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv,
-		GpuResource* target, D3D12_CPU_DESCRIPTOR_HANDLE targetDsv);
+	//-----------------------------------------------------------------------------------------------------------
+	// 
+	// GBuffer를 그린 뒤, 깊이가 초기값인 배경 픽셀에만 모션 벡터를 기록합니다.
+	// 현재 화면 좌표에서 시선 방향을 구하고 이전 프레임에 투영해, 
+	// 카메라 회전으로 배경이 화면에서 얼마나 움직였는지 계산합니다.
+	// 이미 그려진 물체의 모션 벡터는 보존합니다.
+	// 
+	// @param frame		: 현재 프레임의 프레임 리소스
+	// @param viewport	: 현재 프레임의 뷰포트
+	// @param scissor	: 현재 프레임의 스키서
+	// @param depth		: 현재 프레임의 깊이·스텐실 버퍼
+	// @param depthDsv	: 현재 프레임의 깊이·스텐실 버퍼 DSV 핸들
+	// 
+	// @return			: 성공 여부
+	//
+	bool DrawBackgroundVelocity(
+		D3D12FrameResource* const frame, 
+		const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor, 
+		GpuResource* const depth, D3D12_CPU_DESCRIPTOR_HANDLE depthDsv);
+	//-----------------------------------------------------------------------------------------------------------
+	/**/
+	//-----------------------------------------------------------------------------------------------------------
+	// 
+	// 기존 깊이·스텐실 버퍼의 깊이 값을 같은 렌더 해상도의 R32_FLOAT 텍스처에 픽셀 단위로 옮깁니다. 
+	// 지터 보정이나 선형화 없이 복사한 이 텍스처가 DLSS의 깊이 입력입니다.
+	//
+	// @param frame		: 현재 프레임의 프레임 리소스
+	// @param viewport	: 현재 프레임의 뷰포트
+	// @param scissor	: 현재 프레임의 스키서
+	// @param source	: 기존 깊이·스텐실 버퍼
+	// @param sourceSrv	: 기존 깊이·스텐실 버퍼 SRV 핸들
+	// @param target	: 깊이 복사용 R32_FLOAT 텍스처
+	// @param targetRtv: 깊이 복사용 R32_FLOAT 텍스처 RTV 핸들
+	//
+	// @return			: 성공 여부
+	//
+	bool CopyDepth(
+		D3D12FrameResource* const frame, 
+		const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
+		GpuResource* const source, D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv, 
+		GpuResource* const target, D3D12_CPU_DESCRIPTOR_HANDLE targetRtv);
+	//-----------------------------------------------------------------------------------------------------------
+	/**/
+	//-----------------------------------------------------------------------------------------------------------
+	//
+	// 기존 깊이·스텐실 버퍼를 출력 해상도에서 포인트 샘플링하고, 
+	// 샘플 좌표에 현재 프레임의 지터를 반영해 출력용 깊이 버퍼에 씁니다. 
+	// 기즈모와 디버그 선을 그릴 때 장면에 가려져야 할 부분을 깊이 테스트로 처리하는 데 사용합니다.
+	//
+	// @param frame		: 현재 프레임의 프레임 리소스
+	// @param viewport	: 현재 프레임의 뷰포트
+	// @param scissor	: 현재 프레임의 스키서
+	// @param source	: 기존 깊이·스텐실 버퍼
+	// @param sourceSrv	: 기존 깊이·스텐실 버퍼 SRV 핸들
+	// @param target	: 출력용 깊이 버퍼
+	// @param targetDsv	: 출력용 깊이 버퍼 DSV 핸들
+	//
+	// @return			: 성공 여부
+	//
+	bool UpscaleDepth(
+		D3D12FrameResource* const frame, 
+		const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
+		GpuResource* const source, D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv,
+		GpuResource* const target, D3D12_CPU_DESCRIPTOR_HANDLE targetDsv);
+	//-----------------------------------------------------------------------------------------------------------
 
 public:
 	__forceinline GpuResource* GetAlbedoMap() const noexcept;

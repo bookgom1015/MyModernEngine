@@ -494,7 +494,10 @@ bool VKUtil::IsDescriptorIndexingSupported(VkPhysicalDevice physicalDevice) {
 	VkPhysicalDeviceFeatures2 deviceFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &features };
 	vkGetPhysicalDeviceFeatures2(physicalDevice, &deviceFeatures);
 
-	return features.descriptorBindingPartiallyBound && features.runtimeDescriptorArray;
+	return features.descriptorBindingPartiallyBound 
+		&& features.runtimeDescriptorArray
+		&& features.descriptorBindingSampledImageUpdateAfterBind
+		&& features.descriptorBindingStorageImageUpdateAfterBind;
 }
 
 VkSurfaceFormatKHR VKUtil::ChooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& inAvailableFormats) {
@@ -553,6 +556,94 @@ bool VKUtil::CreateImageView(
 
 	if (VKFailed(vkCreateImageView(device, &viewInfo, nullptr, &imageView)))
 		ReturnFalse("Failed to create texture image view");
+
+	return true;
+}
+
+bool VKUtil::CreateTexture(VKDevice* const pDevice, const TextureCreation& creation, TextureHandle handle, Texture* const pTexture) {
+	pTexture->Width = creation.Width;
+	pTexture->Height = creation.Height;
+	pTexture->Depth = creation.Depth;
+	pTexture->Mipmaps = creation.Mipmaps;
+	pTexture->Type = creation.Type;
+	pTexture->Name = creation.Name;
+	pTexture->VkFormat = creation.Format;
+	pTexture->Sampler = nullptr;
+	pTexture->Flags = creation.Flags;
+
+	pTexture->Handle = handle;
+
+	//// Create the image
+	VkImageCreateInfo image_info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+	image_info.format = pTexture->VkFormat;
+	image_info.flags = 0;
+	image_info.imageType = ToVkImageType(creation.Type);
+	image_info.extent.width = creation.Width;
+	image_info.extent.height = creation.Height;
+	image_info.extent.depth = creation.Depth;
+	image_info.mipLevels = creation.Mipmaps;
+	image_info.arrayLayers = 1;
+	image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+	image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+
+	const bool is_render_target = (creation.Flags & TextureFlags::RenderTargetMask) == TextureFlags::RenderTargetMask;
+	const bool is_compute_used = (creation.Flags & TextureFlags::ComputeMask) == TextureFlags::ComputeMask;
+
+	// Default to always readable from shader.
+	image_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+
+	image_info.usage |= is_compute_used ? VK_IMAGE_USAGE_STORAGE_BIT : 0;
+
+	if (TextureFormat::HasDepthOrStencil(creation.Format)) {
+		// Depth/Stencil textures are normally textures you render into.
+		image_info.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+
+	}
+	else {
+		image_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // TODO
+		image_info.usage |= is_render_target ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0;
+	}
+
+	image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+	VmaAllocationCreateInfo memory_info{};
+	memory_info.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+
+	//check(vmaCreateImage(gpu.vma_allocator, &image_info, &memory_info,
+	//	&pTexture->VkImage, &pTexture->VmaAllocation, nullptr));
+	//
+	//gpu.set_resource_name(VK_OBJECT_TYPE_IMAGE, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pTexture->VkImage)), creation.name);
+	//
+	////// Create the image view
+	//VkImageViewCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+	//info.image = pTexture->VkImage;
+	//info.viewType = ToVkImageViewType(creation.Type);
+	//info.format = image_info.format;
+	//
+	//if (TextureFormat::HasDepthOrStencil(creation.Format)) {
+	//
+	//	info.subresourceRange.aspectMask = TextureFormat::HasDepth(creation.Format) ? VK_IMAGE_ASPECT_DEPTH_BIT : 0;
+	//	// TODO:gs
+	//	//info.subresourceRange.aspectMask |= TextureFormat::HasStencil( creation.Format ) ? VK_IMAGE_ASPECT_STENCIL_BIT : 0;
+	//}
+	//else {
+	//	info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	//}
+	//
+	//info.subresourceRange.levelCount = creation.Mipmaps;
+	//info.subresourceRange.layerCount = 1;
+	//check(vkCreateImageView(gpu.vulkan_device, &info, gpu.vulkan_allocation_callbacks, &pTexture->VkImageView));
+	//
+	//gpu.set_resource_name(VK_OBJECT_TYPE_IMAGE_VIEW, (u64)pTexture->VkImageView, creation.name);
+	//
+	//pTexture->VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	//
+	//// Add deferred bindless update.
+	//if (gpu.bindless_supported) {
+	//	ResourceUpdate resource_update{ ResourceDeletionType::Texture, pTexture->Handle.index, gpu.current_frame };
+	//	gpu.texture_to_update_bindless.push(resource_update);
+	//}
 
 	return true;
 }

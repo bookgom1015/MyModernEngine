@@ -42,22 +42,19 @@ bool D3D12GBuffer::CompileShaders() {
 	const auto MS_Static = D3D12ShaderManager::D3D12ShaderInfo(HLSL_GBuffer, L"MS_Static", L"ms_6_5");
 	const auto MS_Skinned = D3D12ShaderManager::D3D12ShaderInfo(HLSL_GBuffer, L"MS_Skinned", L"ms_6_5");
 	const auto PS = D3D12ShaderManager::D3D12ShaderInfo(HLSL_GBuffer, L"PS", L"ps_6_5");
-	CheckReturn(mInitData.ShaderManager->AddShader(
-		VS_Static, mShaderHashes[GBuffer::Shader::VS_GBuffer_Static]));
-	CheckReturn(mInitData.ShaderManager->AddShader(
-		VS_Skinned, mShaderHashes[GBuffer::Shader::VS_GBuffer_Skinned]));
-	CheckReturn(mInitData.ShaderManager->AddShader(
-		MS_Static, mShaderHashes[GBuffer::Shader::MS_GBuffer_Static]));
-	CheckReturn(mInitData.ShaderManager->AddShader(
-		MS_Skinned, mShaderHashes[GBuffer::Shader::MS_GBuffer_Skinned]));
-	CheckReturn(mInitData.ShaderManager->AddShader(
-		PS, mShaderHashes[GBuffer::Shader::PS_GBuffer]));
+	CheckReturn(mInitData.ShaderManager->AddShader(VS_Static, mShaderHashes[GBuffer::Shader::VS_GBuffer_Static]));
+	CheckReturn(mInitData.ShaderManager->AddShader(VS_Skinned, mShaderHashes[GBuffer::Shader::VS_GBuffer_Skinned]));
+	CheckReturn(mInitData.ShaderManager->AddShader(MS_Static, mShaderHashes[GBuffer::Shader::MS_GBuffer_Static]));
+	CheckReturn(mInitData.ShaderManager->AddShader(MS_Skinned, mShaderHashes[GBuffer::Shader::MS_GBuffer_Skinned]));
+	CheckReturn(mInitData.ShaderManager->AddShader(PS, mShaderHashes[GBuffer::Shader::PS_GBuffer]));
 	CheckReturn(mInitData.ShaderManager->AddShader(
 		{ HLSL_GBuffer, L"VS_Fullscreen", L"vs_6_5" }, mShaderHashes[GBuffer::Shader::VS_Fullscreen]));
 	CheckReturn(mInitData.ShaderManager->AddShader(
 		{ HLSL_GBuffer, L"PS_BackgroundVelocity", L"ps_6_5" }, mShaderHashes[GBuffer::Shader::PS_BackgroundVelocity]));
 	CheckReturn(mInitData.ShaderManager->AddShader(
 		{ HLSL_GBuffer, L"PS_UpscaleDepth", L"ps_6_5" }, mShaderHashes[GBuffer::Shader::PS_UpscaleDepth]));
+	CheckReturn(mInitData.ShaderManager->AddShader(
+		{ HLSL_GBuffer, L"PS_CopyDepth", L"ps_6_5" }, mShaderHashes[GBuffer::Shader::PS_CopyDepth]));
 
 	return true;
 }
@@ -117,9 +114,11 @@ bool D3D12GBuffer::BuildPipelineStates() {
 		const auto vertex = mInitData.ShaderManager->GetShader(mShaderHashes[GBuffer::Shader::VS_Fullscreen]);
 		const auto velocity = mInitData.ShaderManager->GetShader(mShaderHashes[GBuffer::Shader::PS_BackgroundVelocity]);
 		const auto depth = mInitData.ShaderManager->GetShader(mShaderHashes[GBuffer::Shader::PS_UpscaleDepth]);
+		const auto depthCopy = mInitData.ShaderManager->GetShader(mShaderHashes[GBuffer::Shader::PS_CopyDepth]);
 		NullCheck(vertex);
 		NullCheck(velocity);
 		NullCheck(depth);
+		NullCheck(depthCopy);
 
 		auto desc = D3D12Util::DefaultPsoDesc({}, DepthStencilBuffer::DepthStencilBufferFormat);
 		desc.pRootSignature = mRootSignature.Get();
@@ -140,6 +139,15 @@ bool D3D12GBuffer::BuildPipelineStates() {
 		desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
 		CheckReturn(D3D12Util::CreateGraphicsPipelineState(mInitData.Device, desc,
 			IID_PPV_ARGS(&mPipelineStates[GBuffer::PipelineState::GP_UpscaleDepth]), L"GBuffer_GP_UpscaleDepth"));
+
+		desc.PS = { depthCopy->GetBufferPointer(), depthCopy->GetBufferSize() };
+		desc.NumRenderTargets = 1;
+		desc.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
+		desc.DSVFormat = DXGI_FORMAT_UNKNOWN;
+		desc.DepthStencilState.DepthEnable = FALSE;
+		desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+		CheckReturn(D3D12Util::CreateGraphicsPipelineState(mInitData.Device, desc,
+			IID_PPV_ARGS(&mPipelineStates[GBuffer::PipelineState::GP_CopyDepth]), L"GBuffer_GP_CopyDepth"));
 	}
 	if (mInitData.Device->IsMeshShaderSupported()) {
 		auto psoDesc = D3D12Util::DefaultMeshPsoDesc(DepthStencilBuffer::DepthStencilBufferFormat);
@@ -380,40 +388,89 @@ bool D3D12GBuffer::DrawGBufferForSkinnedRitems(
 	return true;
 }
 
-bool D3D12GBuffer::DrawBackgroundVelocity(D3D12FrameResource* frame, const D3D12_VIEWPORT& viewport,
-	const D3D12_RECT& scissor, GpuResource* depth, D3D12_CPU_DESCRIPTOR_HANDLE depthDsv) {
+bool D3D12GBuffer::DrawBackgroundVelocity(
+	D3D12FrameResource* const frame
+	, const D3D12_VIEWPORT& viewport,const D3D12_RECT& scissor
+	, GpuResource* const depth, D3D12_CPU_DESCRIPTOR_HANDLE depthDsv) {
 	CheckReturn(mInitData.CommandObject->ResetDirectCommandList(
 		frame->FrameCommandAllocator(), mPipelineStates[GBuffer::PipelineState::GP_BackgroundVelocity].Get()));
+
 	const auto commands = mInitData.CommandObject->GetDirectCommandList();
 	commands->SetGraphicsRootSignature(mRootSignature.Get());
 	commands->SetGraphicsRootConstantBufferView(GBuffer::RootSignature::Default::CB_Pass, frame->PassCB.CBAddress());
 	commands->RSSetViewports(1, &viewport);
 	commands->RSSetScissorRects(1, &scissor);
 	commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
 	depth->Transite(commands, D3D12_RESOURCE_STATE_DEPTH_WRITE);
 	GetVelocityMap()->Transite(commands, D3D12_RESOURCE_STATE_RENDER_TARGET);
+
 	const auto velocityRtv = mpDescHeap->GetCpuHandle(mhRtvs[GBuffer::Descriptor::Rtv::E_Velocity]);
 	commands->OMSetRenderTargets(1, &velocityRtv, TRUE, &depthDsv);
+
 	commands->DrawInstanced(3, 1, 0, 0);
+
 	return mInitData.CommandObject->ExecuteDirectCommandList();
 }
 
-bool D3D12GBuffer::UpscaleDepth(D3D12FrameResource* frame, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
-	GpuResource* source, D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv, GpuResource* target, D3D12_CPU_DESCRIPTOR_HANDLE targetDsv) {
+bool D3D12GBuffer::CopyDepth(
+	D3D12FrameResource* const frame
+	, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor
+	, GpuResource* const source, D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv
+	, GpuResource* const target, D3D12_CPU_DESCRIPTOR_HANDLE targetRtv) {
 	CheckReturn(mInitData.CommandObject->ResetDirectCommandList(
-		frame->FrameCommandAllocator(), mPipelineStates[GBuffer::PipelineState::GP_UpscaleDepth].Get()));
+		frame->FrameCommandAllocator(), mPipelineStates[GBuffer::PipelineState::GP_CopyDepth].Get()));
+
 	const auto commands = mInitData.CommandObject->GetDirectCommandList();
 	CheckReturn(mpDescHeap->SetDescriptorHeap(commands));
+
+	commands->SetGraphicsRootSignature(mRootSignature.Get());
+	commands->SetGraphicsRootDescriptorTable(GBuffer::RootSignature::Default::SI_DepthForUpscale, sourceSrv);
+
+	commands->RSSetViewports(1, &viewport);
+	commands->RSSetScissorRects(1, &scissor);
+
+	commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+	source->Transite(commands, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	target->Transite(commands, D3D12_RESOURCE_STATE_RENDER_TARGET);
+
+	commands->OMSetRenderTargets(1, &targetRtv, FALSE, nullptr);
+
+	commands->DrawInstanced(3, 1, 0, 0);
+
+	target->Transite(commands, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+	return mInitData.CommandObject->ExecuteDirectCommandList();
+}
+
+bool D3D12GBuffer::UpscaleDepth(
+	D3D12FrameResource* const frame
+	, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor
+	, GpuResource* const source, D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv
+	, GpuResource* const target, D3D12_CPU_DESCRIPTOR_HANDLE targetDsv) {
+	CheckReturn(mInitData.CommandObject->ResetDirectCommandList(
+		frame->FrameCommandAllocator(), mPipelineStates[GBuffer::PipelineState::GP_UpscaleDepth].Get()));
+
+	const auto commands = mInitData.CommandObject->GetDirectCommandList();
+	CheckReturn(mpDescHeap->SetDescriptorHeap(commands));
+
 	commands->SetGraphicsRootSignature(mRootSignature.Get());
 	commands->SetGraphicsRootConstantBufferView(GBuffer::RootSignature::Default::CB_Pass, frame->PassCB.CBAddress());
 	commands->SetGraphicsRootDescriptorTable(GBuffer::RootSignature::Default::SI_DepthForUpscale, sourceSrv);
+
 	commands->RSSetViewports(1, &viewport);
 	commands->RSSetScissorRects(1, &scissor);
+
 	commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
 	source->Transite(commands, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 	target->Transite(commands, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+
 	commands->OMSetRenderTargets(0, nullptr, FALSE, &targetDsv);
+
 	commands->DrawInstanced(3, 1, 0, 0);
+
 	return mInitData.CommandObject->ExecuteDirectCommandList();
 }
 

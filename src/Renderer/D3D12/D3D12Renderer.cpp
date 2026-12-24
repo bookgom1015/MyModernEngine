@@ -1718,6 +1718,10 @@ bool D3D12Renderer::DrawScene() {
 		CheckReturn(gbuffer->DrawBackgroundVelocity(mpCurrentFrameResource,
 			mSwapChain->GetScreenViewport(), mSwapChain->GetScissorRect(),
 			mDepthStencilBuffer->GetDepthStencilBuffer(), mDepthStencilBuffer->GetDepthStencilBufferDsv()));
+		CheckReturn(gbuffer->CopyDepth(mpCurrentFrameResource,
+			mSwapChain->GetScreenViewport(), mSwapChain->GetScissorRect(),
+			mDepthStencilBuffer->GetDepthStencilBuffer(), mDepthStencilBuffer->GetDepthStencilBufferSrv(),
+			mSwapChain->GetDlssDepth(), mSwapChain->GetDlssDepthRtv()));
 		if (EvaluateDlss(gbuffer->GetVelocityMap())) {
 			hdrMap = mSwapChain->GetDlssOutput();
 			hdrSrv = mSwapChain->GetDlssOutputSrv();
@@ -1867,7 +1871,7 @@ bool D3D12Renderer::EvaluateDlss(GpuResource* velocityMap) {
 	const auto commands = mCommandObject->GetDirectCommandList();
 	const auto color = mSwapChain->GetHdrMap();
 	const auto output = mSwapChain->GetDlssOutput();
-	const auto depth = mDepthStencilBuffer->GetDepthStencilBuffer();
+	const auto depth = mSwapChain->GetDlssDepth();
 	const auto describe = [](GpuResource* resource) -> StreamlineRuntime::Resource {
 		return { resource->Resource(), static_cast<unsigned>(resource->State()) };
 	};

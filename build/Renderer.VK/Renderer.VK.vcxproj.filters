@@ -50,6 +50,9 @@
     <ClCompile Include="..\..\src\Renderer\VK\VKDevice.cpp">
       <Filter>00. Foundation\Device</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKResources.cpp">
+      <Filter>00. Foundation</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\Renderer\VK\VKRenderer.hpp" />
@@ -69,11 +72,9 @@
     <ClInclude Include="..\..\include\Renderer\VK\VKQueue.hpp">
       <Filter>00. Foundation</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\include\Renderer\VK\VKCommandPool.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKCommandBuffer.hpp">
       <Filter>00. Foundation</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\include\Renderer\VK\VKCommandContext.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKFrameContext.hpp">
       <Filter>00. Foundation</Filter>
     </ClInclude>
@@ -82,6 +83,18 @@
     </ClInclude>
     <ClInclude Include="..\..\include\Renderer\VK\VKDevice.hpp">
       <Filter>00. Foundation\Device</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKCommandContext.hpp">
+      <Filter>00. Foundation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKCommandPool.hpp">
+      <Filter>00. Foundation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKResources.hpp">
+      <Filter>00. Foundation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKEnums.hpp">
+      <Filter>00. Foundation</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

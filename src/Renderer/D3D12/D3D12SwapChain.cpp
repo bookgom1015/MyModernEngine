@@ -53,6 +53,7 @@ bool D3D12SwapChain::AllocateDescriptors() {
 	// HDR 맵의 복사본
 	CheckReturn(mpDescHeap->AllocateCbvSrvUav(1, mhHdrMapCopySrv));
 	CheckReturn(mpDescHeap->AllocateCbvSrvUav(1, mhDlssOutputSrv));
+	CheckReturn(mpDescHeap->AllocateRtv(1, mhDlssDepthRtv));
 
 	// 씬 맵
 	CheckReturn(mpDescHeap->AllocateCbvSrvUav(1, mhSceneMapSrv));
@@ -237,6 +238,15 @@ bool D3D12SwapChain::BuildResources() {
 			nullptr,
 			L"SwapChain_HdrMapCopy"));
 	}
+	mDlssDepth.reset();
+	if (mbDlssEnabled) {
+		rscDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+		rscDesc.Format = DXGI_FORMAT_R32_FLOAT;
+		const auto heap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+		mDlssDepth = std::make_unique<GpuResource>();
+		CheckReturn(mDlssDepth->Initialize(mInitData.Device, &heap, D3D12_HEAP_FLAG_NONE,
+			&rscDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, L"DLSS_Depth"));
+	}
 	rscDesc.Width = mInitData.Width;
 	rscDesc.Height = mInitData.Height;
 	mDlssOutput.reset();
@@ -294,6 +304,10 @@ bool D3D12SwapChain::BuildDescriptors() {
 		srvDesc.Format = HDR_FORMAT;
 		mInitData.Device->CreateShaderResourceView(mDlssOutput->Resource(), &srvDesc,
 			mpDescHeap->GetCpuHandle(mhDlssOutputSrv));
+	}
+	if (mDlssDepth) {
+		mInitData.Device->CreateRenderTargetView(mDlssDepth->Resource(), nullptr,
+			mpDescHeap->GetCpuHandle(mhDlssDepthRtv));
 	}
 
 	D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};

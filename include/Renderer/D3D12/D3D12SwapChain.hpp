@@ -42,6 +42,8 @@ public:
 	const D3D12_VIEWPORT& GetOutputViewport() const { return mOutputViewport; }
 	const D3D12_RECT& GetOutputScissorRect() const { return mOutputScissor; }
 	GpuResource* GetDlssOutput() const { return mDlssOutput.get(); }
+	GpuResource* GetDlssDepth() const { return mDlssDepth.get(); }
+	D3D12_CPU_DESCRIPTOR_HANDLE GetDlssDepthRtv() const { return mpDescHeap->GetCpuHandle(mhDlssDepthRtv); }
 	D3D12_GPU_DESCRIPTOR_HANDLE GetDlssOutputSrv() const { return mpDescHeap->GetGpuHandle(mhDlssOutputSrv); }
 
 public:
@@ -87,6 +89,8 @@ private:
 	D3D12_RECT mOutputScissor{};
 	bool mbDlssEnabled{};
 	std::unique_ptr<GpuResource> mDlssOutput;
+	std::unique_ptr<GpuResource> mDlssDepth;
+	D3D12DescriptorHeap::DescriptorAllocation mhDlssDepthRtv;
 	D3D12DescriptorHeap::DescriptorAllocation mhDlssOutputSrv;
 
 	Microsoft::WRL::ComPtr<IDXGISwapChain1> mSwapChain;

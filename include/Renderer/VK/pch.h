@@ -34,3 +34,9 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
 #include <vulkan/vulkan.h>
+
+// Vulkan Memory Allocator
+#include <vk_mem_alloc.h>
+
+#include "Renderer/VK/VKEnums.hpp"
+#include "Renderer/VK/VKResources.hpp"

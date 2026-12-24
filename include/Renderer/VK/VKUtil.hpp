@@ -16,6 +16,8 @@
 #define VKIsInvalid(__Exp) ((__Exp) == VK_NULL_HANDLE)
 #endif
 
+class VKDevice;
+
 class VKUtil {
 public:
 	struct QueueFamilyIndices {
@@ -107,6 +109,8 @@ public:
 		UINT mipLevles,
 		const VkImageAspectFlags& aspectFlags,
 		VkImageView& imageView);
+
+	static bool CreateTexture(VKDevice* const pDevice, const TextureCreation& creation, TextureHandle handle, Texture* const pTexture);
 
 public:
 	static const std::vector<const CHAR*> ValidationLayers;

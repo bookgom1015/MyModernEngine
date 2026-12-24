@@ -22,13 +22,13 @@ D3D12Device::D3D12Device()
 	, md3dDevice{} {}
 
 D3D12Device::~D3D12Device() {
-#ifdef _DEBUG
-	if (mDebugController && md3dDevice) {
-		ComPtr<ID3D12DebugDevice> debugDevice;
-		if (SUCCEEDED(md3dDevice.As(&debugDevice))) 
-			debugDevice->ReportLiveDeviceObjects(D3D12_RLDO_DETAIL | D3D12_RLDO_IGNORE_INTERNAL);
-	}
-#endif
+//#ifdef _DEBUG
+//	if (mDebugController && md3dDevice) {
+//		ComPtr<ID3D12DebugDevice> debugDevice;
+//		if (SUCCEEDED(md3dDevice.As(&debugDevice))) 
+//			debugDevice->ReportLiveDeviceObjects(D3D12_RLDO_DETAIL | D3D12_RLDO_IGNORE_INTERNAL);
+//	}
+//#endif
 }
 
 bool D3D12Device::Initialize() {
@@ -182,6 +182,21 @@ bool D3D12Device::SelectAdapter(UINT adapterIndex, bool& bRaytracingSupported) {
 		D3D_FEATURE_LEVEL_12_1,
 		IID_PPV_ARGS(md3dDevice.GetAddressOf()));
 	if (FAILED(hr)) ReturnFalse("Failed to create device");
+
+#ifdef _DEBUG
+	if (IsDebuggerPresent() && mDebugController) {
+		ComPtr<ID3D12InfoQueue> infoQueue;
+		if (SUCCEEDED(md3dDevice.As(&infoQueue))) {
+			if (FAILED(infoQueue->SetBreakOnID(D3D12_MESSAGE_ID_CREATESHADERRESOURCEVIEW_INVALIDFORMAT, TRUE)))
+				Logln("[D3D12] Failed to enable the invalid SRV format breakpoint");
+			if (FAILED(infoQueue->SetBreakOnID(D3D12_MESSAGE_ID_COMMAND_ALLOCATOR_SYNC, TRUE)))
+				Logln("[D3D12] Failed to enable the command allocator synchronization breakpoint");
+		}
+		else {
+			Logln("[D3D12] Failed to query the debug message queue");
+		}
+	}
+#endif
 
 	DXGI_ADAPTER_DESC desc{};
 	adapter->GetDesc(&desc);
