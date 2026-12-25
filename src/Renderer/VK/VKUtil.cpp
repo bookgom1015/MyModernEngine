@@ -1,6 +1,8 @@
 #include "Renderer/VK/pch.h"
 #include "Renderer/VK/VKUtil.hpp"
 
+#include "Renderer/VK/VKDevice.hpp"
+
 const std::vector<const CHAR*> VKUtil::ValidationLayers = { "VK_LAYER_KHRONOS_validation" };
 
 const std::vector<const CHAR*> VKUtil::DeviceExtensions = {
@@ -11,9 +13,6 @@ const std::vector<const CHAR*> VKUtil::DeviceExtensions = {
 const std::vector<const CHAR*> VKUtil::RequiredExtensions = {
 	VK_KHR_SURFACE_EXTENSION_NAME
 	, VK_KHR_WIN32_SURFACE_EXTENSION_NAME
-#ifdef _DEBUG
-	, VK_EXT_DEBUG_UTILS_EXTENSION_NAME
-#endif
 };
 
 std::vector<std::uint32_t> VKUtil::QueueFamilyIndices::GetSwapChainQueueFamilyIndices() const {
@@ -519,11 +518,11 @@ VkPresentModeKHR VKUtil::ChooseSwapPresentMode(const std::vector<VkPresentModeKH
 	return VK_PRESENT_MODE_FIFO_KHR;
 }
 
-VkExtent2D VKUtil::ChooseSwapExtent(UINT width, UINT height, const VkSurfaceCapabilitiesKHR& inCapabilities) {
+VkExtent2D VKUtil::ChooseSwapExtent(std::uint32_t width, std::uint32_t height, const VkSurfaceCapabilitiesKHR& inCapabilities) {
 	if (inCapabilities.currentExtent.width != UINT32_MAX) 
 		return inCapabilities.currentExtent;
 
-	VkExtent2D actualExtent = { static_cast<UINT>(width), static_cast<UINT>(height) };
+	VkExtent2D actualExtent = { static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height) };
 
 	actualExtent.width = std::max(
 		inCapabilities.minImageExtent.width, 
@@ -540,7 +539,7 @@ bool VKUtil::CreateImageView(
 	const VkDevice& device
 	, const VkImage& image
 	, const VkFormat& format
-	, UINT mipLevles
+	, std::uint32_t mipLevels
 	, const VkImageAspectFlags& aspectFlags
 	, VkImageView& imageView) {
 	VkImageViewCreateInfo viewInfo{};
@@ -550,7 +549,7 @@ bool VKUtil::CreateImageView(
 	viewInfo.format = format;
 	viewInfo.subresourceRange.aspectMask = aspectFlags;
 	viewInfo.subresourceRange.baseMipLevel = 0;
-	viewInfo.subresourceRange.levelCount = mipLevles;
+	viewInfo.subresourceRange.levelCount = mipLevels;
 	viewInfo.subresourceRange.baseArrayLayer = 0;
 	viewInfo.subresourceRange.layerCount = 1;
 
@@ -574,76 +573,108 @@ bool VKUtil::CreateTexture(VKDevice* const pDevice, const TextureCreation& creat
 	pTexture->Handle = handle;
 
 	//// Create the image
-	VkImageCreateInfo image_info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
-	image_info.format = pTexture->VkFormat;
-	image_info.flags = 0;
-	image_info.imageType = ToVkImageType(creation.Type);
-	image_info.extent.width = creation.Width;
-	image_info.extent.height = creation.Height;
-	image_info.extent.depth = creation.Depth;
-	image_info.mipLevels = creation.Mipmaps;
-	image_info.arrayLayers = 1;
-	image_info.samples = VK_SAMPLE_COUNT_1_BIT;
-	image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+	VkImageCreateInfo imageInfo = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+	imageInfo.format = pTexture->VkFormat;
+	imageInfo.flags = 0;
+	imageInfo.imageType = ToVkImageType(creation.Type);
+	imageInfo.extent.width = creation.Width;
+	imageInfo.extent.height = creation.Height;
+	imageInfo.extent.depth = creation.Depth;
+	imageInfo.mipLevels = creation.Mipmaps;
+	imageInfo.arrayLayers = 1;
+	imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+	imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
 
-	const bool is_render_target = (creation.Flags & TextureFlags::RenderTargetMask) == TextureFlags::RenderTargetMask;
-	const bool is_compute_used = (creation.Flags & TextureFlags::ComputeMask) == TextureFlags::ComputeMask;
+	const bool IsRenderTarget = (creation.Flags & TextureFlags::RenderTargetMask) == TextureFlags::RenderTargetMask;
+	const bool IsComputeUsed = (creation.Flags & TextureFlags::ComputeMask) == TextureFlags::ComputeMask;
 
 	// Default to always readable from shader.
-	image_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+	imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
 
-	image_info.usage |= is_compute_used ? VK_IMAGE_USAGE_STORAGE_BIT : 0;
+	imageInfo.usage |= IsComputeUsed ? VK_IMAGE_USAGE_STORAGE_BIT : 0;
 
 	if (TextureFormat::HasDepthOrStencil(creation.Format)) {
 		// Depth/Stencil textures are normally textures you render into.
-		image_info.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		imageInfo.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
 
 	}
 	else {
-		image_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // TODO
-		image_info.usage |= is_render_target ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0;
+		imageInfo.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // TODO
+		imageInfo.usage |= IsRenderTarget ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0;
 	}
 
-	image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-	image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-	VmaAllocationCreateInfo memory_info{};
-	memory_info.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+	VmaAllocationCreateInfo memoryInfo{};
+	memoryInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
 
-	//check(vmaCreateImage(gpu.vma_allocator, &image_info, &memory_info,
-	//	&pTexture->VkImage, &pTexture->VmaAllocation, nullptr));
-	//
-	//gpu.set_resource_name(VK_OBJECT_TYPE_IMAGE, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pTexture->VkImage)), creation.name);
-	//
-	////// Create the image view
-	//VkImageViewCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-	//info.image = pTexture->VkImage;
-	//info.viewType = ToVkImageViewType(creation.Type);
-	//info.format = image_info.format;
-	//
-	//if (TextureFormat::HasDepthOrStencil(creation.Format)) {
-	//
-	//	info.subresourceRange.aspectMask = TextureFormat::HasDepth(creation.Format) ? VK_IMAGE_ASPECT_DEPTH_BIT : 0;
-	//	// TODO:gs
-	//	//info.subresourceRange.aspectMask |= TextureFormat::HasStencil( creation.Format ) ? VK_IMAGE_ASPECT_STENCIL_BIT : 0;
-	//}
-	//else {
-	//	info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	//}
-	//
-	//info.subresourceRange.levelCount = creation.Mipmaps;
-	//info.subresourceRange.layerCount = 1;
-	//check(vkCreateImageView(gpu.vulkan_device, &info, gpu.vulkan_allocation_callbacks, &pTexture->VkImageView));
-	//
-	//gpu.set_resource_name(VK_OBJECT_TYPE_IMAGE_VIEW, (u64)pTexture->VkImageView, creation.name);
-	//
-	//pTexture->VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	//
-	//// Add deferred bindless update.
-	//if (gpu.bindless_supported) {
-	//	ResourceUpdate resource_update{ ResourceDeletionType::Texture, pTexture->Handle.index, gpu.current_frame };
-	//	gpu.texture_to_update_bindless.push(resource_update);
-	//}
+	if (VKFailed(vmaCreateImage(pDevice->GetVmaAllocator(), &imageInfo, &memoryInfo, &pTexture->VkImage, &pTexture->VmaAllocation, nullptr)))
+		ReturnFalse("Failed to create texture image");
+	
+	pDevice->SetResourceName(
+		VK_OBJECT_TYPE_IMAGE, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pTexture->VkImage)), creation.Name);
+	
+	//// Create the image view
+	VkImageViewCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+	info.image = pTexture->VkImage;
+	info.viewType = ToVkImageViewType(creation.Type);
+	info.format = imageInfo.format;
+	
+	if (TextureFormat::HasDepthOrStencil(creation.Format)) {
+	
+		info.subresourceRange.aspectMask = TextureFormat::HasDepth(creation.Format) ? VK_IMAGE_ASPECT_DEPTH_BIT : 0;
+		// TODO:gs
+		//info.subresourceRange.aspectMask |= TextureFormat::HasStencil( creation.Format ) ? VK_IMAGE_ASPECT_STENCIL_BIT : 0;
+	}
+	else {
+		info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	}
+	
+	info.subresourceRange.levelCount = creation.Mipmaps;
+	info.subresourceRange.layerCount = 1;
+	if (VKFailed(vkCreateImageView(pDevice->GetDevice(), &info, nullptr, &pTexture->VkImageView)))
+		ReturnFalse("Failed to create texture image view");
+	
+	pDevice->SetResourceName(
+		VK_OBJECT_TYPE_IMAGE_VIEW, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pTexture->VkImageView)), creation.Name);
+	
+	pTexture->VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	
+	// Add deferred bindless update.
+	if (pDevice->IsBindlessSupported()) {
+		ResourceUpdate resourceUpdate{ ResourceDeletionType::Texture, pTexture->Handle.Index, pDevice->GetCurrentFrame() };
+		pDevice->AddTextureToUpdateBindless(resourceUpdate);
+	}
+
+	return true;
+}
+
+bool VKUtil::AddImageBarrier(
+	VkCommandBuffer commandBuffer
+	, VkImage image
+	, ResourceState oldState, ResourceState newState
+	, std::uint32_t baseMipLevel, std::uint32_t mipCount
+	, bool isDepth) {
+	VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+	barrier.image = image;
+	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.subresourceRange.aspectMask = isDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+	barrier.subresourceRange.baseArrayLayer = 0;
+	barrier.subresourceRange.layerCount = 1;
+	barrier.subresourceRange.levelCount = mipCount;
+
+	barrier.subresourceRange.baseMipLevel = baseMipLevel;
+	barrier.oldLayout = UtilToVkImageLayout(oldState);
+	barrier.newLayout = UtilToVkImageLayout(newState);
+	barrier.srcAccessMask = UtilToVkAccessFlags(oldState);
+	barrier.dstAccessMask = UtilToVkAccessFlags(newState);
+
+	const VkPipelineStageFlags source_stage_mask = UtilDeterminePipelineStageFlags(barrier.srcAccessMask, QueueType::Graphics);
+	const VkPipelineStageFlags destination_stage_mask = UtilDeterminePipelineStageFlags(barrier.dstAccessMask, QueueType::Graphics);
+
+	vkCmdPipelineBarrier(commandBuffer, source_stage_mask, destination_stage_mask, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 
 	return true;
 }

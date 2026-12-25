@@ -10,6 +10,7 @@ public:
 public:
 	__forceinline VkInstance GetInstance() const;
 	__forceinline VkSurfaceKHR GetSurface() const;
+	__forceinline bool IsDebugUtilsExtensionPresent() const;
 
 public:
 	bool Initialize(HWND hWnd);
@@ -21,9 +22,10 @@ private:
 
 private:
 	bool bIsCleanedUp;
+	bool mDebugUtilsExtensionPresent = false;
 
 	VkInstance mInstance;
-	VkDebugUtilsMessengerEXT mDebugMessenger;
+	VkDebugUtilsMessengerEXT mDebugMessenger = VK_NULL_HANDLE;
 
 	VkSurfaceKHR mSurface;
 };
@@ -31,3 +33,5 @@ private:
 VkInstance VKContext::GetInstance() const { return mInstance; }
 
 VkSurfaceKHR VKContext::GetSurface() const { return mSurface; }
+
+bool VKContext::IsDebugUtilsExtensionPresent() const { return mDebugUtilsExtensionPresent; }

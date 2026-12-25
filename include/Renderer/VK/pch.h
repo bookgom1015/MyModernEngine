@@ -38,5 +38,10 @@
 // Vulkan Memory Allocator
 #include <vk_mem_alloc.h>
 
+// Two-Level Segregated Fit (TLSF) memory allocator
+#include <tlsf/tlsf.h>
+
+#include "Renderer/VK/Memory.hpp"
 #include "Renderer/VK/VKEnums.hpp"
+#include "Renderer/VK/VKStructures.hpp"
 #include "Renderer/VK/VKResources.hpp"

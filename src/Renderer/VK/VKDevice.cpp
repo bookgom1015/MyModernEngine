@@ -22,6 +22,9 @@ namespace {
 
 	static const std::uint32_t BindlessTextureBinding = 10;
 	static const std::uint32_t MaxNumBindlessResources = 1024;
+
+	static size_t UboAlignment = 256;
+	static size_t SsboAlignemnt = 256;
 }
 
 VKDevice::VKDevice() 
@@ -34,7 +37,14 @@ VKDevice::VKDevice()
 	, mBindlessDescriptorSet(VK_NULL_HANDLE)
 	, mVmaAllocator(VK_NULL_HANDLE)
 	, mbBindlessSupported(false)
-	, mbRaytracingSupported(false) {}
+	, mbRaytracingSupported(false)
+	, mDebugUtilsExtensionPresent(false)
+	, mSetDebugUtilsObjectName(nullptr)
+	, mCmdBeginDebugUtilsLabel(nullptr)
+	, mCmdEndDebugUtilsLabel(nullptr)
+	, mPresentMode(PresentMode::VSync)
+	, mCurrentFrame(0)
+	, mPreviousFrame(0) {}
 
 VKDevice::~VKDevice() {
 	if (!bIsCleanedUp)
@@ -42,8 +52,21 @@ VKDevice::~VKDevice() {
 }
 
 bool VKDevice::Initialize(VKContext* const pContext) {
+	mDebugUtilsExtensionPresent = pContext->IsDebugUtilsExtensionPresent();
+
 	CheckReturn(SelectPhysicalDevices(pContext));
 	CheckReturn(CreateLogicalDevice(pContext));
+
+#ifdef _DEBUG
+	if (mDebugUtilsExtensionPresent) {
+		mSetDebugUtilsObjectName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
+			vkGetDeviceProcAddr(mDevice, "vkSetDebugUtilsObjectNameEXT"));
+		mCmdBeginDebugUtilsLabel = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
+			vkGetDeviceProcAddr(mDevice, "vkCmdBeginDebugUtilsLabelEXT"));
+		mCmdEndDebugUtilsLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
+			vkGetDeviceProcAddr(mDevice, "vkCmdEndDebugUtilsLabelEXT"));
+	}
+#endif
 
 	CheckReturn(InitializeVulkanMemoryAllocator(pContext));
 
@@ -53,6 +76,10 @@ bool VKDevice::Initialize(VKContext* const pContext) {
 }
 
 void VKDevice::CleanUp() {
+	mSetDebugUtilsObjectName = nullptr;
+	mCmdBeginDebugUtilsLabel = nullptr;
+	mCmdEndDebugUtilsLabel = nullptr;
+
 	{
 		
 		if (VKIsValid(mBindlessDescriptorPool)) {
@@ -83,6 +110,98 @@ void VKDevice::CleanUp() {
 	mPhysicalDevice = VK_NULL_HANDLE;
 
 	bIsCleanedUp = true;
+}
+
+bool VKDevice::Present() {
+	if (mTextureToUpdateBindless.size()) {
+		// Handle deferred writes to bindless textures.
+		VkWriteDescriptorSet bindless_descriptor_writes[MaxNumBindlessResources];
+		VkDescriptorImageInfo bindless_image_info[MaxNumBindlessResources];
+
+		Texture* vk_dummy_texture = AccessTexture(mDummyTexture);
+
+		std::uint32_t currentWriteIndex = 0;
+		for (int iter = static_cast<int>(mTextureToUpdateBindless.size()) - 1; iter >= 0; iter--) {
+			ResourceUpdate& textureToUpdate = mTextureToUpdateBindless[iter];
+
+			//if ( texture_to_update.current_frame == current_frame )
+			{
+				Texture* texture = AccessTexture({ textureToUpdate.Handle });
+				VkWriteDescriptorSet& descriptor_write = bindless_descriptor_writes[currentWriteIndex];
+				descriptor_write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+				descriptor_write.descriptorCount = 1;
+				descriptor_write.dstArrayElement = textureToUpdate.Handle;
+				descriptor_write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				descriptor_write.dstSet = mBindlessDescriptorSet;
+				descriptor_write.dstBinding = BindlessTextureBinding;
+
+				// Handles should be the same.
+				if (!(texture->Handle.Index == textureToUpdate.Handle))
+					ReturnFalse("Texture handle mismatch");
+
+				Sampler* vk_default_sampler = AccessSampler(mDefaultSampler);
+				VkDescriptorImageInfo& descriptor_image_info = bindless_image_info[currentWriteIndex];
+
+				if (texture->Sampler != nullptr) {
+					descriptor_image_info.sampler = texture->Sampler->VkSampler;
+				}
+				else {
+					descriptor_image_info.sampler = vk_default_sampler->VkSampler;
+				}
+
+				descriptor_image_info.imageView = texture->VkFormat != VK_FORMAT_UNDEFINED 
+					? texture->VkImageView : vk_dummy_texture->VkImageView;
+				descriptor_image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				descriptor_write.pImageInfo = &descriptor_image_info;
+
+				textureToUpdate.CurrentFrame = std::numeric_limits<std::uint32_t>::max();
+
+				mTextureToUpdateBindless.erase(mTextureToUpdateBindless.begin() + iter);
+
+				++currentWriteIndex;
+			}
+		}
+
+		if (currentWriteIndex) 
+			vkUpdateDescriptorSets(mDevice, currentWriteIndex, bindless_descriptor_writes, 0, nullptr);
+	}
+
+	return true;
+}
+
+bool VKDevice::SetResourceName(VkObjectType objectType, std::uint64_t objectHandle, const char* const pName) {
+	if (!mSetDebugUtilsObjectName || !objectHandle) return false;
+
+	VkDebugUtilsObjectNameInfoEXT info{};
+	info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+	info.objectType = objectType;
+	info.objectHandle = objectHandle;
+	info.pObjectName = pName;
+
+	if (VKFailed(mSetDebugUtilsObjectName(mDevice, &info)))
+		ReturnFalse("Failed to set Vulkan resource name");
+
+	return true;
+}
+
+void VKDevice::AddTextureToUpdateBindless(const ResourceUpdate& update) {
+	mTextureToUpdateBindless.push_back(update);
+}
+
+Texture* VKDevice::AccessTexture(const TextureHandle& handle) {
+	return reinterpret_cast<Texture*>(mTextures.AccessResource(handle.Index));
+}
+
+const Texture* VKDevice::AccessTexture(const TextureHandle& handle) const {
+	return reinterpret_cast<const Texture*>(mTextures.AccessResource(handle.Index));
+}
+
+Sampler* VKDevice::AccessSampler(const SamplerHandle& handle) {
+	return reinterpret_cast<Sampler*>(mSamplers.AccessResource(handle.Index));
+}
+
+const Sampler* VKDevice::AccessSampler(const SamplerHandle& handle) const {
+	return reinterpret_cast<const Sampler*>(mSamplers.AccessResource(handle.Index));
 }
 
 bool VKDevice::InitializeVulkanMemoryAllocator(VKContext* const pContext) {

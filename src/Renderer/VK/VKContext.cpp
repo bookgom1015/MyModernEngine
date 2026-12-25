@@ -1,6 +1,7 @@
 #include "Renderer/VK/pch.h"
 #include "Renderer/VK/VKContext.hpp"
 #include "Renderer/VK/VKUtil.hpp"
+#include <algorithm>
 
 VKContext::VKContext() 
 	: bIsCleanedUp(false) {}
@@ -25,7 +26,8 @@ void VKContext::CleanUp() {
 	
 	if (VKIsValid(mInstance)) {
 #ifdef _DEBUG
-		VKUtil::DestroyDebugUtilsMessengerEXT(mInstance, mDebugMessenger, nullptr);
+		if (VKIsValid(mDebugMessenger))
+			VKUtil::DestroyDebugUtilsMessengerEXT(mInstance, mDebugMessenger, nullptr);
 #endif
 		vkDestroyInstance(mInstance, nullptr);
 		mInstance = VK_NULL_HANDLE;
@@ -58,6 +60,10 @@ bool VKContext::CreateInstance() {
 	std::vector<VkExtensionProperties> availableExtensions(availableExtensionCount);
 	if (VKFailed(vkEnumerateInstanceExtensionProperties(nullptr, &availableExtensionCount, availableExtensions.data())))
 		ReturnFalse("Failed to get instance extension properties");
+
+	mDebugUtilsExtensionPresent = std::any_of(availableExtensions.begin(), availableExtensions.end(), [](const auto& ext) {
+		return std::strcmp(ext.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
+	});
 
 	std::vector<const CHAR*> missingExtensions;
 	bool status = true;
@@ -95,8 +101,14 @@ bool VKContext::CreateInstance() {
 	createInfo.enabledLayerCount = static_cast<UINT>(VKUtil::ValidationLayers.size());
 	createInfo.ppEnabledLayerNames = VKUtil::ValidationLayers.data();
 
-	VKUtil::PopulateDebugMessengerCreateInfo(debugCreateInfo, nullptr);
-	createInfo.pNext = (VkDebugUtilsMessengerCreateInfoEXT*)&debugCreateInfo;
+	auto enabledExtensions = VKUtil::RequiredExtensions;
+	if (mDebugUtilsExtensionPresent) {
+		enabledExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+		createInfo.enabledExtensionCount = static_cast<UINT>(enabledExtensions.size());
+		createInfo.ppEnabledExtensionNames = enabledExtensions.data();
+		VKUtil::PopulateDebugMessengerCreateInfo(debugCreateInfo, nullptr);
+		createInfo.pNext = &debugCreateInfo;
+	}
 #else
 	createInfo.enabledLayerCount = 0;
 	createInfo.pNext = nullptr;
@@ -106,7 +118,9 @@ bool VKContext::CreateInstance() {
 		ReturnFalse("Failed to create instance");
 
 #ifdef _DEBUG
-	CheckReturn(VKUtil::SetUpDebugMessenger(mInstance, mDebugMessenger, nullptr));
+	if (mDebugUtilsExtensionPresent) {
+		CheckReturn(VKUtil::SetUpDebugMessenger(mInstance, mDebugMessenger, nullptr));
+	}
 #endif
 
 	return true;

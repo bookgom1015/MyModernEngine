@@ -13,6 +13,21 @@
     <Filter Include="00. Foundation\Device">
       <UniqueIdentifier>{b5189bcc-6b80-48d8-ab37-0167eff50fce}</UniqueIdentifier>
     </Filter>
+    <Filter Include="01. Externals">
+      <UniqueIdentifier>{4afbedd9-81ca-48a0-9423-41f2aea535b3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="01. Externals\tlsf">
+      <UniqueIdentifier>{6bf939e2-f851-4291-826a-ebb6544743da}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="00. Foundation\Command">
+      <UniqueIdentifier>{7c270917-3b00-4de2-b864-810c09dcca8a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="00. Foundation\Queue">
+      <UniqueIdentifier>{2a2b071e-9b21-4567-9150-e1e7a5e3342a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="00. Foundation\SwapChain">
+      <UniqueIdentifier>{07c96ab3-26a1-4ec1-bf8a-86fe1633390d}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\src\Renderer\VK\VKLowRenderer.cpp" />
@@ -22,24 +37,6 @@
     </ClCompile>
     <ClCompile Include="..\..\src\Renderer\VK\VKUtil.cpp">
       <Filter>00. Foundation\Util</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\src\Renderer\VK\VKQueueManager.cpp">
-      <Filter>00. Foundation</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\src\Renderer\VK\VKSwapChain.cpp">
-      <Filter>00. Foundation</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\src\Renderer\VK\VKQueue.cpp">
-      <Filter>00. Foundation</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\src\Renderer\VK\VKCommandPool.cpp">
-      <Filter>00. Foundation</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\src\Renderer\VK\VKCommandBuffer.cpp">
-      <Filter>00. Foundation</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\src\Renderer\VK\VKCommandContext.cpp">
-      <Filter>00. Foundation</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\Renderer\VK\VKFrameContext.cpp">
       <Filter>00. Foundation</Filter>
@@ -53,6 +50,36 @@
     <ClCompile Include="..\..\src\Renderer\VK\VKResources.cpp">
       <Filter>00. Foundation</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKStructures.cpp">
+      <Filter>00. Foundation</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\Memory.cpp">
+      <Filter>00. Foundation</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\Service.cpp">
+      <Filter>00. Foundation</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\externs\tlsf\tlsf.c">
+      <Filter>01. Externals\tlsf</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKCommandBuffer.cpp">
+      <Filter>00. Foundation\Command</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKCommandContext.cpp">
+      <Filter>00. Foundation\Command</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKCommandPool.cpp">
+      <Filter>00. Foundation\Command</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKQueue.cpp">
+      <Filter>00. Foundation\Queue</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKQueueManager.cpp">
+      <Filter>00. Foundation\Queue</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKSwapChain.cpp">
+      <Filter>00. Foundation\SwapChain</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\Renderer\VK\VKRenderer.hpp" />
@@ -63,18 +90,6 @@
     <ClInclude Include="..\..\include\Renderer\VK\VKUtil.hpp">
       <Filter>00. Foundation\Util</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\include\Renderer\VK\VKQueueManager.hpp">
-      <Filter>00. Foundation</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\include\Renderer\VK\VKSwapChain.hpp">
-      <Filter>00. Foundation</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\include\Renderer\VK\VKQueue.hpp">
-      <Filter>00. Foundation</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\include\Renderer\VK\VKCommandBuffer.hpp">
-      <Filter>00. Foundation</Filter>
-    </ClInclude>
     <ClInclude Include="..\..\include\Renderer\VK\VKFrameContext.hpp">
       <Filter>00. Foundation</Filter>
     </ClInclude>
@@ -84,22 +99,49 @@
     <ClInclude Include="..\..\include\Renderer\VK\VKDevice.hpp">
       <Filter>00. Foundation\Device</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\include\Renderer\VK\VKCommandContext.hpp">
-      <Filter>00. Foundation</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\include\Renderer\VK\VKCommandPool.hpp">
-      <Filter>00. Foundation</Filter>
-    </ClInclude>
     <ClInclude Include="..\..\include\Renderer\VK\VKResources.hpp">
       <Filter>00. Foundation</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\Renderer\VK\VKEnums.hpp">
       <Filter>00. Foundation</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKStructures.hpp">
+      <Filter>00. Foundation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\Memory.hpp">
+      <Filter>00. Foundation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\Service.hpp">
+      <Filter>00. Foundation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\externs\tlsf\tlsf.h">
+      <Filter>01. Externals\tlsf</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKCommandBuffer.hpp">
+      <Filter>00. Foundation\Command</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKCommandContext.hpp">
+      <Filter>00. Foundation\Command</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKCommandPool.hpp">
+      <Filter>00. Foundation\Command</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKQueue.hpp">
+      <Filter>00. Foundation\Queue</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKQueueManager.hpp">
+      <Filter>00. Foundation\Queue</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\VK\VKSwapChain.hpp">
+      <Filter>00. Foundation\SwapChain</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\include\Renderer\VK\VKDevice.inl">
       <Filter>00. Foundation\Device</Filter>
+    </None>
+    <None Include="..\..\include\Renderer\VK\VKStructures.inl">
+      <Filter>00. Foundation</Filter>
     </None>
   </ItemGroup>
 </Project>

@@ -100,17 +100,26 @@ public:
 
 	static VkSurfaceFormatKHR ChooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& inAvailableFormats);
 	static VkPresentModeKHR ChooseSwapPresentMode(const std::vector<VkPresentModeKHR>& inAvailablePresentMods);
-	static VkExtent2D ChooseSwapExtent(UINT width, UINT height, const VkSurfaceCapabilitiesKHR& inCapabilities);
+	static VkExtent2D ChooseSwapExtent(std::uint32_t width, std::uint32_t height, const VkSurfaceCapabilitiesKHR& inCapabilities);
 
 	static bool CreateImageView(
 		const VkDevice& device,
 		const VkImage& image,
 		const VkFormat& format,
-		UINT mipLevles,
+		std::uint32_t mipLevels,
 		const VkImageAspectFlags& aspectFlags,
 		VkImageView& imageView);
 
 	static bool CreateTexture(VKDevice* const pDevice, const TextureCreation& creation, TextureHandle handle, Texture* const pTexture);
+
+	static bool AddImageBarrier(
+		VkCommandBuffer commandBuffer, 
+		VkImage image, 
+		ResourceState oldState, 
+		ResourceState newState, 
+		std::uint32_t baseMipLevel, 
+		std::uint32_t mipCount, 
+		bool isDepth);
 
 public:
 	static const std::vector<const CHAR*> ValidationLayers;

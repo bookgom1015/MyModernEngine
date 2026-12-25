@@ -98,10 +98,16 @@
     </Lib>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\..\externs\tlsf\tlsf.c">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\Memory.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\Service.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\VKCommandBuffer.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\VKCommandContext.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\VKCommandPool.cpp" />
@@ -116,11 +122,15 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Use</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Use</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\VK\VKStructures.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\VKSwapChain.cpp" />
     <ClCompile Include="..\..\src\Renderer\VK\VKUtil.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\externs\tlsf\tlsf.h" />
+    <ClInclude Include="..\..\include\Renderer\VK\Memory.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\pch.h" />
+    <ClInclude Include="..\..\include\Renderer\VK\Service.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKCommandBuffer.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKCommandContext.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKCommandPool.hpp" />
@@ -133,11 +143,13 @@
     <ClInclude Include="..\..\include\Renderer\VK\VKQueueManager.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKRenderer.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKResources.hpp" />
+    <ClInclude Include="..\..\include\Renderer\VK\VKStructures.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKSwapChain.hpp" />
     <ClInclude Include="..\..\include\Renderer\VK\VKUtil.hpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\include\Renderer\VK\VKDevice.inl" />
+    <None Include="..\..\include\Renderer\VK\VKStructures.inl" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
