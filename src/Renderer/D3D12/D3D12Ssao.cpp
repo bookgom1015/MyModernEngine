@@ -5,6 +5,7 @@
 
 #include "Renderer/D3D12/D3D12Device.hpp"
 #include "Renderer/D3D12/D3D12Util.hpp"
+#include "Renderer/D3D12/D3D12SwapChain.hpp"
 #include "Renderer/D3D12/D3D12ShaderManager.hpp"
 #include "Renderer/D3D12/D3D12FrameResource.hpp"
 #include "Renderer/D3D12/D3D12CommandObject.hpp"
@@ -148,6 +149,12 @@ bool D3D12Ssao::OnResize(unsigned width, unsigned height) {
 
 	CheckReturn(BuildResources());
 	CheckReturn(BuildDescriptors());
+
+	return true;
+}
+
+bool D3D12Ssao::Update(const D3D12RenderPassUpdateContext& context) {
+	CheckReturn(UpdateAmbientOcclusionCB(context));
 
 	return true;
 }
@@ -441,6 +448,70 @@ bool D3D12Ssao::BuildDescriptors() {
 			D3D12Util::CreateUnorderedAccessView(mInitData.Device, resource, nullptr, &uavDesc, uav);
 		}
 	}
+
+	return true;
+}
+
+bool D3D12Ssao::UpdateAmbientOcclusionCB(const D3D12RenderPassUpdateContext& context) {
+	const auto ssao = RENDER_PASS_MANAGER->Get<D3D12Ssao>();;
+
+	const auto View = context.Camera.ViewMatrix;
+	const auto Proj = context.Camera.ProjMatrix;
+
+	auto det = XMMatrixDeterminant(Proj);
+	const Mat4 invProj = XMMatrixInverse(&det, Proj);
+
+	AmbientOcclusionCB aoCB{};
+	aoCB.View = XMMatrixTranspose(View);
+	aoCB.Proj = XMMatrixTranspose(Proj);
+	aoCB.InvProj = XMMatrixTranspose(invProj);
+
+	// NDC의 [-1, +1]² 범위를 텍스처 좌표의 [0, 1]² 범위로 변환합니다.
+	const Mat4 T(
+		0.5f, 0.0f, 0.0f, 0.0f,
+		0.0f, -0.5f, 0.0f, 0.0f,
+		0.0f, 0.0f, 1.0f, 0.0f,
+		0.5f, 0.5f, 0.0f, 1.0f
+	);
+	XMStoreFloat4x4(&aoCB.ProjTex, XMMatrixTranspose(Proj * T));
+
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	//if (mpShadingArgumentSet->RaytracingEnabled) {
+	//	const BOOL CheckboardRayGeneration = mpShadingArgumentSet->RTAO.CheckboardRayGeneration;
+	//	const UINT PixelStepX = CheckboardRayGeneration ? 2 : 1;
+	//
+	//	aoCB.TextureDim = { Foundation::Util::D3D12Util::CeilDivide(mClientWidth, PixelStepX), mClientHeight };
+	//
+	//	aoCB.OcclusionRadius = mpShadingArgumentSet->RTAO.OcclusionRadius;
+	//	aoCB.OcclusionFadeStart = mpShadingArgumentSet->RTAO.OcclusionFadeStart;
+	//	aoCB.OcclusionFadeEnd = mpShadingArgumentSet->RTAO.OcclusionFadeEnd;
+	//	aoCB.SurfaceEpsilon = mpShadingArgumentSet->RTAO.SurfaceEpsilon;
+	//	aoCB.SampleCount = mpShadingArgumentSet->RTAO.SampleCount;
+	//	aoCB.CheckerboardRayGenEnabled = CheckboardRayGeneration;
+	//	aoCB.EvenPixelsActivated = mpShadingArgumentSet->RTAO.CheckerboardGenerateRaysForEvenPixels;
+	//}
+	//else 
+	{
+		aoCB.TextureDim = {
+			static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			static_cast<UINT>(SwapChain->GetScreenViewport().Height) };
+
+		const auto& ssao = SHADER_ARGUMENT_MANAGER->SSAO;
+
+		aoCB.OcclusionRadius = ssao.OcclusionRadius;
+		aoCB.OcclusionFadeStart = ssao.OcclusionFadeStart;
+		aoCB.OcclusionFadeEnd = ssao.OcclusionFadeEnd;
+		aoCB.OcclusionStrength = ssao.OcclusionStrength;
+		aoCB.SurfaceEpsilon = ssao.SurfaceEpsilon;
+		aoCB.SampleCount = ssao.SampleCount;
+		aoCB.CheckerboardRayGenEnabled = FALSE;
+		aoCB.EvenPixelsActivated = FALSE;
+	}
+
+	aoCB.FrameCount = static_cast<UINT>(context.FrameResourcePtr->mFrameFence);
+
+	context.FrameResourcePtr->AmbientOcclusionCB.CopyCB(aoCB);
 
 	return true;
 }

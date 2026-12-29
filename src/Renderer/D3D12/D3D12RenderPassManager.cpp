@@ -45,9 +45,9 @@ bool D3D12RenderPassManager::BuildShaderTables(unsigned numRitems) {
 	return true;
 }
 
-bool D3D12RenderPassManager::Update() {
+bool D3D12RenderPassManager::Update(const D3D12RenderPassUpdateContext& context) {
 	for (const auto& pair : mRenderPasses)
-		CheckReturn(pair.second->Update());
+		CheckReturn(pair.second->Update(context));
 
 	return true;
 }

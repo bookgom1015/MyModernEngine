@@ -1,4 +1,4 @@
-#include "Renderer\D3D12\pch.h"
+#include "Renderer/D3D12/pch.h"
 #include "Renderer/D3D12/D3D12Debug.hpp"
 
 #include "Renderer/D3D12/D3D12Device.hpp"
@@ -10,6 +10,8 @@
 #include "Renderer/D3D12/D3D12MeshData.hpp"
 #include "Renderer/D3D12/D3D12MaterialData.h"
 #include "Renderer/D3D12/D3D12GpuResource.hpp"
+
+#include "Renderer/D3D12/D3D12EnvironmentManager.hpp"
 
 namespace {
 	const WCHAR* const HLSL_DrawDebugLine = L"D3D12DrawDebugLine.hlsl";
@@ -93,6 +95,12 @@ bool D3D12Debug::BuildPipelineStates() {
 		psoDesc,
 		IID_PPV_ARGS(&mPipelineStates[Debug::PipelineState::GP_DrawDebugLine]),
 		L"Debug_GP_DrawDebugLine"));
+
+	return true;
+}
+
+bool D3D12Debug::Update(const D3D12RenderPassUpdateContext& context) {
+	CheckReturn(UpdateDebugLineVB(context));
 
 	return true;
 }
@@ -562,6 +570,39 @@ bool D3D12Debug::DrawDebugLines(
 	}
 
 	CheckReturn(mInitData.CommandObject->ExecuteDirectCommandList());
+
+	return true;
+}
+
+bool D3D12Debug::UpdateDebugLineVB(const D3D12RenderPassUpdateContext& context) {
+	auto envrionmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
+	auto debug = RENDER_PASS_MANAGER->Get<D3D12Debug>();
+
+	auto count = envrionmentManager->GetReflectionProbeCount();
+	for (UINT i = 0; i < count; ++i) {
+		auto reflectionProbe = envrionmentManager->GetReflectionProbe(i);
+		if (reflectionProbe == nullptr) continue;
+
+		debug->BuildReflectionProbeDebugLines(*reflectionProbe);
+	}
+
+	for (const auto& shape : mDebugColliderShapes) {
+		auto status = shape.Flags & (EDebugColliderFlags::E_Trigger | EDebugColliderFlags::E_Collided);
+		auto color = status ? Vec4(1.f, 0.f, 0.f, 1.f) : Vec4(0.f, 1.f, 0.f, 1.f);
+		if (shape.Type == ECollider::E_Box) {
+			debug->AddWireBox(shape.World, shape.HalfExtents, color);
+		}
+		else if (shape.Type == ECollider::E_Sphere) {
+			debug->AddWireSphere(shape.World, shape.Radius, color, 8, 16);
+		}
+		else if (shape.Type == ECollider::E_Capsule) {
+			debug->AddWireCapsule(shape.World, shape.Radius, shape.HalfSegment, color);
+		}
+	}
+
+	const auto& vertices = debug->GetDebugLineVertices();
+	for (UINT i = 0; i < vertices.size(); ++i)
+		context.FrameResourcePtr->DebugLineVB.CopyData(i, vertices[i]);
 
 	return true;
 }

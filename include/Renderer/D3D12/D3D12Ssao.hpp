@@ -103,6 +103,7 @@ public:
 	virtual bool AllocateDescriptors() override;
 
 	virtual bool OnResize(unsigned width, unsigned height) override;
+	virtual bool Update(const D3D12RenderPassUpdateContext& context) override;
 
 public:
 	__forceinline GpuResource* GetAOMap() const;
@@ -142,6 +143,8 @@ public:
 private:
 	bool BuildResources();
 	bool BuildDescriptors();
+
+	bool UpdateAmbientOcclusionCB(const D3D12RenderPassUpdateContext& context);
 
 private:
 	InitData mInitData;

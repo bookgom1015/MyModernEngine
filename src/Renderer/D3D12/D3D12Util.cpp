@@ -585,3 +585,27 @@ UINT D3D12Util::NumMantissaBitsInFloatFormat(UINT floatFormatBitLength) {
 	default: return 0;
 	}
 }
+
+Vec3 D3D12Util::CalcUpVector(const Vec3& dir) {
+	auto up = UnitVector::UpVector;
+	if (dir.z >= 0.0f) {
+		const float dot = dir.Dot(up);
+		if (dot > 0.99f) up = UnitVector::BackwardVector;
+		else if (dot < -0.99f) up = UnitVector::ForwardVector;
+	}
+	else {
+		up = UnitVector::DownVector;
+
+		const float dot = dir.Dot(up);
+		if (dot > 0.99f) up = UnitVector::ForwardVector;
+		else if (dot < -0.99f) up = UnitVector::BackwardVector;
+	}
+
+	auto right = up.Cross(dir);
+	right.Normalize();
+
+	up = dir.Cross(right);
+	up.Normalize();
+
+	return up;
+}

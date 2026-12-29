@@ -13,6 +13,8 @@
 
 #include "Renderer/D3D12/D3D12Texture.hpp"
 
+using namespace DirectX;
+
 namespace {
 	const WCHAR* const HLSL_IntegrateBrdf = L"D3D12IntegrateBrdf.hlsl";
 	const WCHAR* const HLSL_DrawSkySphere = L"D3D12DrawSkySphere.hlsl";
@@ -561,6 +563,13 @@ bool D3D12EnvironmentManager::AllocateDescriptors() {
 	}
 
 	CheckReturn(BuildDescriptors());
+
+	return true;
+}
+
+bool D3D12EnvironmentManager::Update(const D3D12RenderPassUpdateContext& context) {
+	CheckReturn(UpdateProjectToCubeCB(context));
+	CheckReturn(UpdateProbeSB(context));
 
 	return true;
 }
@@ -1543,4 +1552,80 @@ bool D3D12EnvironmentManager::ContainsSphere(const ReflectionProbeDesc& probe, c
 	const float distSq = dx * dx + dy * dy + dz * dz;
 
 	return distSq <= probe.Radius * probe.Radius;
+}
+
+bool D3D12EnvironmentManager::UpdateProjectToCubeCB(const D3D12RenderPassUpdateContext& context) {
+	auto environmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
+	auto size = environmentManager->GetReflectionProbeCount();
+
+	for (UINT i = 0; i < size; ++i) {
+		ProjectToCubeCB  projToCubeCB{};
+
+		auto reflectionProbe = environmentManager->GetReflectionProbe(i);
+		if (reflectionProbe == nullptr) continue;
+
+		auto length = reflectionProbe->BoxExtents.Length();
+		auto world = reflectionProbe->World;
+
+		// 프로브의 월드 위치입니다.
+		const Vec4 eye = XMVector3TransformCoord(XMVectorSet(0.f, 0.f, 0.f, 1.f), world);
+
+		// 프로브의 회전을 반영한 월드 축입니다.
+		const Vec4 axisX = XMVector3Normalize(
+			XMVector3TransformNormal(UnitVector::RightVector, world));
+		const Vec4 axisY = XMVector3Normalize(
+			XMVector3TransformNormal(UnitVector::UpVector, world));
+		const Vec4 axisZ = XMVector3Normalize(
+			XMVector3TransformNormal(UnitVector::ForwardVector, world));
+
+		projToCubeCB.Proj = XMMatrixTranspose(XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.f, 0.1f, 100.f));
+
+		// +X
+		projToCubeCB.Views[0] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye + axisX, axisY));
+		// -X
+		projToCubeCB.Views[1] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye - axisX, axisY));
+		// +Y
+		projToCubeCB.Views[2] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye + axisY, -axisZ));
+		// -Y
+		projToCubeCB.Views[3] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye - axisY, axisZ));
+		// +Z
+		projToCubeCB.Views[4] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye + axisZ, axisY));
+		// -Z
+		projToCubeCB.Views[5] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye - axisZ, axisY));
+
+		context.FrameResourcePtr->ProjectToCubeCB.CopyCB(projToCubeCB, i);
+	}
+
+	return true;
+}
+
+bool D3D12EnvironmentManager::UpdateProbeSB(const D3D12RenderPassUpdateContext& context) {
+	const auto envrionmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
+	const auto count = envrionmentManager->GetReflectionProbeCount();
+
+	for (UINT i = 0; i < count; ++i) {
+		const auto reflectionProbeSlot = envrionmentManager->GetReflectionProbeSlot(i);
+		if (reflectionProbeSlot == nullptr) continue;
+
+		const auto& reflectionProbe = reflectionProbeSlot->Desc;
+
+		ReflectionProbeMetaData probeData{};
+		probeData.World = XMMatrixTranspose(reflectionProbe.World);
+		probeData.InvWorld = XMMatrixTranspose(reflectionProbe.World.Invert());
+
+		probeData.BoxExtents = reflectionProbe.BoxExtents;
+		probeData.Radius = reflectionProbe.Radius;
+
+		probeData.Shape = reflectionProbe.Shape;
+		probeData.IBLIndex = reflectionProbeSlot->TextureIndex;
+		probeData.Priority = reflectionProbe.Priority;
+		probeData.Flags = reflectionProbe.Enabled ? 1 : 0;
+
+		probeData.BlendDistance = reflectionProbe.BlendDistance;
+		probeData.UseBoxProjection = reflectionProbe.UseBoxProjection;
+
+		context.FrameResourcePtr->ProbeSB.CopyData(i, probeData);
+	}
+
+	return true;
 }

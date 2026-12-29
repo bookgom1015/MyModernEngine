@@ -114,6 +114,7 @@ public:
 	virtual bool AllocateDescriptors() override;
 
 	virtual bool OnResize(unsigned width, unsigned height) override;
+	virtual bool Update(const D3D12RenderPassUpdateContext& context) override;
 
 public:
 	bool Run(
@@ -129,6 +130,8 @@ public:
 private:
 	bool BuildResources();
 	bool BuildDescriptors();
+
+	bool UpdateScreenSpaceReflectionCB(const D3D12RenderPassUpdateContext& context);
 
 public:
 	__forceinline GpuResource* GetResource(Ssr::Resource::Type type) const noexcept;

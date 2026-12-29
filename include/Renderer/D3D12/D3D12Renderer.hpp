@@ -15,6 +15,7 @@ struct ImGui_ImplDX12_InitInfo;
 
 class D3D12FrameResource;
 class D3D12ShaderManager;
+class D3D12FrameBufferUpdater;
 
 class D3D12Renderer : public D3D12LowRenderer, public Singleton<D3D12Renderer> {
 	SINGLETON(D3D12Renderer);
@@ -107,22 +108,7 @@ private:
 
 	bool BuildRenderItems();
 
-	bool UpdateConstantBuffers();
-	bool UpdatePassCB();
-	bool UpdateLightCB();
-	bool UpdateGizmoCB();
-	bool UpdateObjectCB();
-	bool UpdateMaterialCB();
-	bool UpdateProjectToCubeCB();
-	bool UpdateAmbientOcclusionCB();
-	bool UpdateCalcLocalMeanVarianceCB();
-	bool UpdateBlendWithCurrentFrameCB();
-	bool UpdateCrossBilateralFilterCB();
-	bool UpdateAtrousWaveletTransformFilterCB();
-	bool UpdateBoneSB();
-	bool UpdateProbeSB();
-	bool UpdateDebugLineVB();
-	bool UpdateScreenSpaceReflectionCB();
+	bool UpdateJitter();
 
 	bool DrawScene();
 	bool EvaluateDlss(GpuResource* velocityMap);
@@ -136,7 +122,6 @@ private:
 	
 private:
 	Mat4 mDlssPreviousViewProj{};
-	Vec2 mDlssJitter{};
 
 	unsigned mFrameIndex{};
 	bool mbResetDlssHistory{true};
@@ -171,7 +156,9 @@ private:
 	std::vector<Mat4> mCurrentFrameBonePalette;
 	std::vector<Mat4> mPreviousFrameBonePalette;
 
-	std::vector<DebugColliderShape> mDebugColliderShapes;
+	Vec2 mJitteredOffset;
+
+	std::unique_ptr<D3D12FrameBufferUpdater> mFrameBufferUpdater;
 };
 
 #ifndef RENDERER

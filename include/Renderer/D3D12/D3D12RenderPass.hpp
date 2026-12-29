@@ -7,6 +7,8 @@
 
 struct LogFile;
 
+struct RenderCameraDesc;
+
 class D3D12Device;
 class D3D12DescriptorHeap;
 class D3D12CommandObject;
@@ -14,6 +16,11 @@ class D3D12ShaderManager;
 class D3D12FrameResource;
 
 class GpuResource;
+
+struct D3D12RenderPassUpdateContext {
+	D3D12FrameResource* FrameResourcePtr;
+	RenderCameraDesc Camera;
+};
 
 class D3D12RenderPass {
 public:
@@ -32,7 +39,7 @@ public:
 	virtual bool BuildShaderTables(unsigned numRitems);
 
 	virtual bool OnResize(unsigned width, unsigned height);
-	virtual bool Update();
+	virtual bool Update(const D3D12RenderPassUpdateContext& context);
 
 protected:
 	D3D12DescriptorHeap* mpDescHeap;

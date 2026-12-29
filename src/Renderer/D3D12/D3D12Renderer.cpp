@@ -14,6 +14,7 @@
 #include "Renderer/D3D12/D3D12ShaderManager.hpp"
 #include "Renderer/D3D12/D3D12RenderPassManager.hpp"
 #include "Renderer/D3D12/D3D12RenderPasses.hpp"
+#include "Renderer/D3D12/D3D12FrameBufferUpdater.hpp"
 
 #include "Renderer/Interface/ShaderArgumentManager.hpp"
 #include "backends/imgui_impl_dx12.h"
@@ -34,40 +35,11 @@ namespace {
 		"Build render items", "CPU time to build the render item lists.");
 	auto& UpdateBuffersTiming = FrameTimings::Get().Register("Renderer", { 1, "Render items and buffer updates" },
 		"Update renderer buffers",
-		"Includes object and material constants, other constants, and structured and vertex buffer writes.");
-	auto& ObjectConstantsTiming = FrameTimings::Get().Register("Renderer", { 1, "Render items and buffer updates" },
-		"Object constants", "Included in Update renderer buffers.");
-	auto& MaterialConstantsTiming = FrameTimings::Get().Register("Renderer", { 1, "Render items and buffer updates" },
-		"Material constants", "Included in Update renderer buffers.");
-
+		"CPU time to update pass, light, object, material and bone buffers.");
 	auto& DrawSceneTiming = FrameTimings::Get().Register("Renderer", { 2, "Rendering and presentation" },
 		"Draw scene", "CPU time to record and submit scene rendering.");
 	auto& PresentTiming = FrameTimings::Get().Register("Renderer", { 2, "Rendering and presentation" },
 		"Present call", "CPU time inside the DXGI Present call.");
-
-	Vec3 CalcUpVector(const Vec3& dir) {
-		auto up = UnitVector::UpVector;
-		if (dir.z >= 0.0f) {
-			const float dot = dir.Dot(up);
-			if (dot > 0.99f) up = UnitVector::BackwardVector;
-			else if (dot < -0.99f) up = UnitVector::ForwardVector;
-		}
-		else {
-			up = UnitVector::DownVector;
-
-			const float dot = dir.Dot(up);
-			if (dot > 0.99f) up = UnitVector::ForwardVector;
-			else if (dot < -0.99f) up = UnitVector::BackwardVector;
-		}
-
-		auto right = up.Cross(dir);
-		right.Normalize();
-
-		up = dir.Cross(right);
-		up.Normalize();
-
-		return up;
-	}
 
 	FLOAT gDeltaTime{};
 
@@ -106,6 +78,9 @@ bool D3D12Renderer::Initialize(
 
 	auto environmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
 	CheckReturn(environmentManager->DrawBrdfLutMap(mpCurrentFrameResource));
+
+	mFrameBufferUpdater = std::make_unique<D3D12FrameBufferUpdater>();
+	CheckReturn(mFrameBufferUpdater->Initialize());
 
 	return true;
 }
@@ -152,14 +127,44 @@ bool D3D12Renderer::Update(float deltaTime) {
 	CheckReturn(ProcessPendingUploads());
 	CheckReturn(CleanUpCompletedUploads());
 
-	CheckReturn(RENDER_PASS_MANAGER->Update());
-
+	CheckReturn(UpdateJitter());
 	CheckReturn(BuildRenderItemsTiming.Measure([this] {
 		return BuildRenderItems();
 	}));
-	CheckReturn(UpdateBuffersTiming.Measure([this] {
-		return UpdateConstantBuffers();
-	}));
+
+	{
+		const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+		D3D12FrameBufferUpdater::UpdateContext context{
+			.FrameResourcePtr = mpCurrentFrameResource,
+			.Camera = mCamera,
+			.SceneBounds = mSceneBounds,
+			.RenderItems = mRenderItems,
+			.Materials = mMaterials,
+			.Lights = mLights,
+			.CurrentBonePalette = mCurrentFrameBonePalette,
+			.PreviousBonePalette = mPreviousFrameBonePalette,
+			.FrameIndex = mFrameIndex,
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height),
+			.JitteredOffset = mJitteredOffset,
+			.ShadowMapSize = static_cast<float>(ShadowMapSize),
+			.DlssEnabled = SwapChain->IsDlssEnabled()
+		};
+
+		CheckReturn(UpdateBuffersTiming.Measure([this, &context] {
+			return mFrameBufferUpdater->Update(context);
+		}));
+	}
+
+	{
+		D3D12RenderPassUpdateContext context{
+			.FrameResourcePtr = mpCurrentFrameResource,
+			.Camera = mCamera
+		};
+
+		CheckReturn(RENDER_PASS_MANAGER->Update(context));
+	}
 
 	return true;
 }
@@ -180,7 +185,9 @@ bool D3D12Renderer::Resize(unsigned width, unsigned height) {
 
 	CheckReturn(D3D12LowRenderer::Resize(width, height));
 
-	const auto& renderViewport = mSwapChain->GetScreenViewport();
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	const auto& renderViewport = SwapChain->GetScreenViewport();
 	CheckReturn(RENDER_PASS_MANAGER->OnResize(
 		static_cast<unsigned>(renderViewport.Width), static_cast<unsigned>(renderViewport.Height)));
 	CheckReturn(RENDER_PASS_MANAGER->Get<D3D12Gizmo>()->OnResize(width, height));
@@ -317,7 +324,7 @@ void D3D12Renderer::RemoveReflectionProbe(const ReflectionProbeID& id) {
 }
 
 void D3D12Renderer::AddDebugColliderShape(const DebugColliderShape& shape) {
-	mDebugColliderShapes.push_back(shape);
+	RENDER_PASS_MANAGER->Get<D3D12Debug>()->AddDebugCollisionShape(shape);
 }
 
 bool D3D12Renderer::AllocateImGuiSrv(
@@ -377,7 +384,8 @@ ID3D12GraphicsCommandList* D3D12Renderer::GetCommandList() const noexcept {
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE D3D12Renderer::GetSceneMapSrv() const {
-	return mSwapChain->GetSceneMapSrv();
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+	return SwapChain->GetSceneMapSrv();
 }
 
 bool D3D12Renderer::BuildFrameResources() {
@@ -395,22 +403,24 @@ bool D3D12Renderer::BuildFrameResources() {
 }
 
 bool D3D12Renderer::InitializeRenderPasses() {
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
 	// G-버퍼
 	{
-		auto gbuffer = RENDER_PASS_MANAGER->Get<D3D12GBuffer>();
+		const auto gbuffer = RENDER_PASS_MANAGER->Get<D3D12GBuffer>();
 
 		D3D12GBuffer::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(gbuffer->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// BRDF
 	{
-		auto brdf = RENDER_PASS_MANAGER->Get<D3D12Brdf>();
+		const auto brdf = RENDER_PASS_MANAGER->Get<D3D12Brdf>();
 
 		D3D12Brdf::InitData initData{
 			.Device = mDevice.get(),
@@ -423,43 +433,43 @@ bool D3D12Renderer::InitializeRenderPasses() {
 	}
 	// 톤 매핑
 	{
-		auto toneMapping = RENDER_PASS_MANAGER->Get<D3D12ToneMapping>();
+		const auto toneMapping = RENDER_PASS_MANAGER->Get<D3D12ToneMapping>();
 		D3D12ToneMapping::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(toneMapping->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 감마 보정
 	{
-		auto gammaCorrection = RENDER_PASS_MANAGER->Get<D3D12GammaCorrection>();
+		const auto gammaCorrection = RENDER_PASS_MANAGER->Get<D3D12GammaCorrection>();
 		D3D12GammaCorrection::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(gammaCorrection->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 기즈모
 	{
-		auto gizmo = RENDER_PASS_MANAGER->Get<D3D12Gizmo>();
+		const auto gizmo = RENDER_PASS_MANAGER->Get<D3D12Gizmo>();
 		D3D12Gizmo::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetOutputViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetOutputViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetOutputViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetOutputViewport().Height)
 		};
 		CheckReturn(gizmo->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 그림자
 	{
-		auto shadow = RENDER_PASS_MANAGER->Get<D3D12Shadow>();
+		const auto shadow = RENDER_PASS_MANAGER->Get<D3D12Shadow>();
 		D3D12Shadow::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
@@ -471,103 +481,103 @@ bool D3D12Renderer::InitializeRenderPasses() {
 	}
 	// 시간적 안티앨리어싱(TAA)
 	{
-		auto taa = RENDER_PASS_MANAGER->Get<D3D12Taa>();
+		const auto taa = RENDER_PASS_MANAGER->Get<D3D12Taa>();
 		D3D12Taa::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(taa->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 텍스처 스케일러
 	{
-		auto textureScaler = RENDER_PASS_MANAGER->Get<D3D12TextureScaler>();
+		const auto textureScaler = RENDER_PASS_MANAGER->Get<D3D12TextureScaler>();
 		D3D12TextureScaler::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(textureScaler->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 블룸
 	{
-		auto bloom = RENDER_PASS_MANAGER->Get<D3D12Bloom>();
+		const auto bloom = RENDER_PASS_MANAGER->Get<D3D12Bloom>();
 		D3D12Bloom::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(bloom->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 블러 필터
 	{
-		auto blurFilter = RENDER_PASS_MANAGER->Get<D3D12BlurFilter>();
+		const auto blurFilter = RENDER_PASS_MANAGER->Get<D3D12BlurFilter>();
 		D3D12BlurFilter::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(blurFilter->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 비네트
 	{
-		auto vignette = RENDER_PASS_MANAGER->Get<D3D12Vignette>();
+		const auto vignette = RENDER_PASS_MANAGER->Get<D3D12Vignette>();
 		D3D12Vignette::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(vignette->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 환경 매니저
 	{
-		auto environmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
+		const auto environmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
 		D3D12EnvironmentManager::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(environmentManager->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 디버그 렌더링
 	{
-		auto debug = RENDER_PASS_MANAGER->Get<D3D12Debug>();
+		const auto debug = RENDER_PASS_MANAGER->Get<D3D12Debug>();
 		D3D12Debug::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(debug->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 시공간 분산 유도 필터링(SVGF)
 	{
-		auto svgf = RENDER_PASS_MANAGER->Get<D3D12Svgf>();
+		const auto svgf = RENDER_PASS_MANAGER->Get<D3D12Svgf>();
 		D3D12Svgf::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(svgf->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 볼류메트릭 라이트
 	{
-		auto volumetricLight = RENDER_PASS_MANAGER->Get<D3D12VolumetricLight>();
+		const auto volumetricLight = RENDER_PASS_MANAGER->Get<D3D12VolumetricLight>();
 		D3D12VolumetricLight::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
@@ -580,73 +590,73 @@ bool D3D12Renderer::InitializeRenderPasses() {
 	}
 	// 레이 트레이싱 기반 앰비언트 오클루전(RTAO)
 	{
-		auto rtao = RENDER_PASS_MANAGER->Get<D3D12Rtao>();
+		const auto rtao = RENDER_PASS_MANAGER->Get<D3D12Rtao>();
 		D3D12Rtao::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(rtao->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 화면 공간 앰비언트 오클루전(SSAO)
 	{
-		auto ssao = RENDER_PASS_MANAGER->Get<D3D12Ssao>();
+		const auto ssao = RENDER_PASS_MANAGER->Get<D3D12Ssao>();
 		D3D12Ssao::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(ssao->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 눈 적응
 	{
-		auto eyeAdaption = RENDER_PASS_MANAGER->Get<D3D12EyeAdaption>();
+		const auto eyeAdaption = RENDER_PASS_MANAGER->Get<D3D12EyeAdaption>();
 		D3D12EyeAdaption::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(eyeAdaption->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 모션 블러
 	{
-		auto motionBlur = RENDER_PASS_MANAGER->Get<D3D12MotionBlur>();
+		const auto motionBlur = RENDER_PASS_MANAGER->Get<D3D12MotionBlur>();
 		D3D12MotionBlur::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(motionBlur->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 화면 공간 반사(SSR)
 	{
-		auto ssr = RENDER_PASS_MANAGER->Get<D3D12Ssr>();
+		const auto ssr = RENDER_PASS_MANAGER->Get<D3D12Ssr>();
 		D3D12Ssr::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(ssr->Initialize(mDescriptorHeap.get(), &initData));
 	}
 	// 피사계 심도(DoF)
 	{
-		auto dof = RENDER_PASS_MANAGER->Get<D3D12Dof>();
+		const auto dof = RENDER_PASS_MANAGER->Get<D3D12Dof>();
 		D3D12Dof::InitData initData{
 			.Device = mDevice.get(),
 			.CommandObject = mCommandObject.get(),
 			.ShaderManager = mShaderManager.get(),
-			.Width = static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-			.Height = static_cast<UINT>(mSwapChain->GetScreenViewport().Height)
+			.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+			.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 		};
 		CheckReturn(dof->Initialize(mDescriptorHeap.get(), &initData));
 	}
@@ -957,624 +967,28 @@ bool D3D12Renderer::BuildRenderItems() {
 	return true;
 }
 
-bool D3D12Renderer::UpdateConstantBuffers() {
-	CheckReturn(UpdatePassCB());
-	CheckReturn(UpdateLightCB());
-	CheckReturn(UpdateGizmoCB());
-	CheckReturn(ObjectConstantsTiming.Measure([this] {
-		return UpdateObjectCB();
-	}));
-	CheckReturn(MaterialConstantsTiming.Measure([this] {
-		return UpdateMaterialCB();
-	}));
-	CheckReturn(UpdateProjectToCubeCB());
-	CheckReturn(UpdateAmbientOcclusionCB());
-	CheckReturn(UpdateCalcLocalMeanVarianceCB());
-	CheckReturn(UpdateBlendWithCurrentFrameCB());
-	CheckReturn(UpdateCrossBilateralFilterCB());
-	CheckReturn(UpdateAtrousWaveletTransformFilterCB());
-	CheckReturn(UpdateBoneSB());
-	CheckReturn(UpdateProbeSB());
-	CheckReturn(UpdateDebugLineVB());
-	CheckReturn(UpdateScreenSpaceReflectionCB());
+bool D3D12Renderer::UpdateJitter() {
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
 
-	return true;
-}
-
-bool D3D12Renderer::UpdatePassCB() {
-	static PassCB passCB{
-		.ViewProj = Identity4x4
-	};
-
-	// NDC의 [-1, +1]² 범위를 텍스처 좌표의 [0, 1]² 범위로 변환합니다.
-	const XMMATRIX T(
-		0.5f, 0.f, 0.f, 0.f,
-		0.f, -0.5f, 0.f, 0.f,
-		0.f, 0.f, 1.f, 0.f,
-		0.5f, 0.5f, 0.f, 1.f
-	);
-
-	const auto View = mCamera.ViewMatrix;
-	const auto Proj = mCamera.ProjMatrix;
-	const auto ViewProj = XMMatrixMultiply(View, Proj);
-
-	const auto ViewDet = XMMatrixDeterminant(View);
-	const auto InvView = XMMatrixInverse(const_cast<XMVECTOR*>(&ViewDet), View);
-
-	const auto ProjDet = XMMatrixDeterminant(Proj);
-	const auto InvProj = XMMatrixInverse(const_cast<XMVECTOR*>(&ProjDet), Proj	);
-
-	const auto ViewProjDet = XMMatrixDeterminant(ViewProj);
-	const auto InvViewProj = XMMatrixInverse(const_cast<XMVECTOR*>(&ViewProjDet), ViewProj);
-
-	const auto ViewProjTex = XMMatrixMultiply(ViewProj, T);
-
-	passCB.PrevViewProj = passCB.ViewProj;
-	passCB.View = XMMatrixTranspose(View);
-	passCB.InvView = XMMatrixTranspose(InvView);
-	passCB.Proj = XMMatrixTranspose(Proj);
-	passCB.InvProj = XMMatrixTranspose(InvProj);
-	passCB.ViewProj = XMMatrixTranspose(ViewProj);
-	passCB.InvViewProj = XMMatrixTranspose(InvViewProj);
-	passCB.ViewProjTex = XMMatrixTranspose(ViewProjTex);
-	passCB.EyePosW = mCamera.Position;
-
-	passCB.DlssEnabled = mSwapChain->IsDlssEnabled();
-	if (passCB.DlssEnabled || SHADER_ARGUMENT_MANAGER->TAA.Enabled) {
+	if (SwapChain->IsDlssEnabled() || SHADER_ARGUMENT_MANAGER->TAA.Enabled) {
 		const auto taa = RENDER_PASS_MANAGER->Get<D3D12Taa>();
 
-		const auto frameIndex = passCB.DlssEnabled
-			? mFrameIndex : mCommandObject->GetCompletedFrameFenceValue();
-		const auto OffsetIndex = static_cast<UINT>(frameIndex % D3D12Taa::HaltonSequenceSize);
-		passCB.JitteredOffset = taa->HaltonSequence(OffsetIndex);
+		const auto OffsetIndex = static_cast<UINT>(
+			mFrameIndex % D3D12Taa::HaltonSequenceSize);
+
+		mJitteredOffset = taa->HaltonSequence(OffsetIndex);
 	}
 	else {
-		passCB.JitteredOffset = { 0.f, 0.f };
+		mJitteredOffset = { 0.f, 0.f };
 	}
-
-	mDlssJitter = passCB.JitteredOffset;
-	mpCurrentFrameResource->PassCB.CopyCB(passCB);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateLightCB() {
-	static LightCB ligthCB{};
-
-	const auto LightCount = static_cast<UINT>(mLights.size());
-
-	ligthCB.LightCount = LightCount;
-
-	const XMMATRIX T(
-		0.5f, 0.f, 0.f, 0.f,
-		0.f, -0.5f, 0.f, 0.f,
-		0.f, 0.f, 1.f, 0.f,
-		0.5f, 0.5f, 0.f, 1.f
-	);
-
-	for (UINT i = 0, idx = 0; i < LightCount; ++i) {
-		auto light = &mLights[i];
-
-		if (light->Type == ELight::E_Directional) {
-			const XMVECTOR lightDir = light->Direction;
-			const XMVECTOR lightPos = -2.f * mSceneBounds.Radius * lightDir;
-			const XMVECTOR targetPos = XMLoadFloat3(&mSceneBounds.Center);
-			const XMVECTOR lightUp = UnitVector::UpVector;
-			const XMMATRIX lightView = XMMatrixLookAtLH(lightPos, targetPos, lightUp);
-
-			// 경계 구를 광원 공간으로 변환합니다.
-			Vec3 sphereCenterLS = XMVector3TransformCoord(targetPos, lightView);
-
-			// 광원 공간의 직교 절두체가 장면을 감쌉니다.
-			const FLOAT l = sphereCenterLS.x - mSceneBounds.Radius;
-			const FLOAT b = sphereCenterLS.y - mSceneBounds.Radius;
-			const FLOAT n = sphereCenterLS.z - mSceneBounds.Radius;
-			const FLOAT r = sphereCenterLS.x + mSceneBounds.Radius;
-			const FLOAT t = sphereCenterLS.y + mSceneBounds.Radius;
-			const FLOAT f = sphereCenterLS.z + mSceneBounds.Radius;
-
-			const XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(l, r, b, t, n, f);
-
-			const XMMATRIX viewProj = XMMatrixMultiply(lightView, lightProj);
-			light->Matrix0 = XMMatrixTranspose(viewProj);
-
-			const XMMATRIX S = lightView * lightProj * T;
-			light->Matrix1 = XMMatrixTranspose(S);
-
-			light->Position = lightPos;
-
-			light->BaseIndex = idx;
-			light->IndexStride = 1;
-			idx += 1;
-		}
-		else if (light->Type == ELight::E_Point || light->Type == ELight::E_Tube) {
-			// 점광원은 PCF 탭과 선형 비교 필터가 면 경계를 넘지 않도록 각 가장자리에 여유를 둡니다.
-			constexpr float PointShadowBorderTexels = 2.f;
-			constexpr float PointShadowProjectionScale =
-				1.f - 2.f * PointShadowBorderTexels / static_cast<float>(ShadowMapSize);
-			const float fov = light->Type == ELight::E_Point
-				? 2.f * std::atan(1.f / PointShadowProjectionScale)
-				: XM_PIDIV2;
-			const auto proj = XMMatrixPerspectiveFovLH(fov, 1.f, 0.1f, 50.f);
-
-			XMVECTOR pos;
-			if (light->Type == ELight::E_Tube) {
-				const auto Pos0 = light->Position;
-				const auto Pos1 = light->Position1;
-
-				pos = (Pos0 + Pos1) * 0.5f;
-			}
-			else {
-				pos = light->Position;
-			}
-
-			// +X 방향
-			{
-				const auto target = pos + XMVectorSet(1.f, 0.f, 0.f, 0.f);
-				const auto view_px = XMMatrixLookAtLH(pos, target, XMVectorSet(0.f, 1.f, 0.f, 0.f));
-				const auto vp_px = view_px * proj;
-				light->Matrix0 = XMMatrixTranspose(vp_px);
-			}
-			// -X 방향
-			{
-				const auto target = pos + XMVectorSet(-1.f, 0.f, 0.f, 0.f);
-				const auto view_nx = XMMatrixLookAtLH(pos, target, XMVectorSet(0.f, 1.f, 0.f, 0.f));
-				const auto vp_nx = view_nx * proj;
-				light->Matrix1 = XMMatrixTranspose(vp_nx);
-			}
-			// +Y 방향
-			{
-				const auto target = pos + XMVectorSet(0.f, 1.f, 0.f, 0.f);
-				const auto view_py = XMMatrixLookAtLH(pos, target, XMVectorSet(0.f, 0.f, -1.f, 0.f));
-				const auto vp_py = view_py * proj;
-				light->Matrix2 = XMMatrixTranspose(vp_py);
-			}
-			// -Y 방향
-			{
-				const auto target = pos + XMVectorSet(0.f, -1.f, 0.f, 0.f);
-				const auto view_ny = XMMatrixLookAtLH(pos, target, XMVectorSet(0.f, 0.f, 1.f, 0.f));
-				const auto vp_ny = view_ny * proj;
-				light->Matrix3 = XMMatrixTranspose(vp_ny);
-			}
-			// +Z 방향
-			{
-				const auto target = pos + XMVectorSet(0.f, 0.f, 1.f, 0.f);
-				const auto view_pz = XMMatrixLookAtLH(pos, target, XMVectorSet(0.f, 1.f, 0.f, 0.f));
-				const auto vp_pz = view_pz * proj;
-				light->Matrix4 = XMMatrixTranspose(vp_pz);
-			}
-			// -Z 방향
-			{
-				const auto target = pos + XMVectorSet(0.f, 0.f, -1.f, 0.f);
-				const auto view_nz = XMMatrixLookAtLH(pos, target, XMVectorSet(0.f, 1.f, 0.f, 0.f));
-				const auto vp_nz = view_nz * proj;
-				light->Matrix5 = XMMatrixTranspose(vp_nz);
-			}
-
-			light->BaseIndex = idx;
-			light->IndexStride = 6;
-			idx += 6;
-		}
-		else if (light->Type == ELight::E_Spot) {
-			const auto Proj = XMMatrixPerspectiveFovLH(light->OuterConeAngle * 2.f * DegToRad, 1.f, 0.1f, light->AttenuationRadius);
-			const auto Pos = light->Position;
-			const auto Direction = light->Direction;
-
-			const auto UpVector = CalcUpVector(Direction);
-
-			const auto Target = Pos + Direction;
-			const auto View = XMMatrixLookAtLH(Pos, Target, UpVector);
-			const auto ViewProj = View * Proj;
-			light->Matrix0 = XMMatrixTranspose(ViewProj);
-
-			const auto S = View * Proj * T;
-			light->Matrix1 = XMMatrixTranspose(S);
-
-			light->BaseIndex = idx;
-			light->IndexStride = 1;
-			idx += 1;
-		}
-		else if (light->Type == ELight::E_Rectangle) {
-			const Vec3 lightDir = light->Direction;
-			const Vec3 lightUp = light->Direction;
-			const Vec3 lightRight = XMVector3Cross(lightUp, lightDir);
-			light->Up = lightUp;
-			light->Right = lightRight;
-
-			const FLOAT HalfSizeX = light->RectSize.x * 0.5f;
-			const FLOAT HalfSizeY = light->RectSize.y * 0.5f;
-
-			const Vec3 LightCenter = XMLoadFloat3(&light->Center);
-			const Vec3 LightPos0 = LightCenter + lightUp * HalfSizeY + lightRight * HalfSizeX;
-			const Vec3 LightPos1 = LightCenter + lightUp * HalfSizeY - lightRight * HalfSizeX;
-			const Vec3 LightPos2 = LightCenter - lightUp * HalfSizeY - lightRight * HalfSizeX;
-			const Vec3 LightPos3 = LightCenter - lightUp * HalfSizeY + lightRight * HalfSizeX;
-			light->Position = LightPos0;
-			light->Position1 = LightPos1;
-			light->Position2 = LightPos2;
-			light->Position3 = LightPos3;
-
-			light->BaseIndex = idx;
-			light->IndexStride = 1;
-			idx += 1;
-		}
-
-		ligthCB.Lights[i] = *light;
-	}
-
-	mpCurrentFrameResource->LightCB.CopyCB(ligthCB);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateGizmoCB() {
-	auto view = mCamera.UnitViewMatrix;
-
-	auto det = XMMatrixDeterminant(view);
-	auto invView = XMMatrixInverse(&det, view);
-
-	auto proj = mCamera.OrthoProjMatrix;
-	auto viewProj = XMMatrixMultiply(view, proj);
-
-	GizmoCB gizmoCB{
-		.View = XMMatrixTranspose(view),
-		.InvView = XMMatrixTranspose(invView),
-		.Proj = XMMatrixTranspose(proj),
-		.UnitViewProj = XMMatrixTranspose(viewProj),
-		.ViewportSize = Vec2(mSwapChain->GetScreenViewport().Width, mSwapChain->GetScreenViewport().Height),
-		.LineThickness = 48.f
-	};
-
-	mpCurrentFrameResource->GizmoCB.CopyCB(gizmoCB);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateObjectCB() {
-	for (auto& layer : mRenderItems) {
-		for (auto& ritem : layer) {
-			ObjectCB objCB{};
-
-			objCB.PrevWorld = XMMatrixTranspose(ritem->PrevWorld);
-			objCB.World = XMMatrixTranspose(ritem->World);
-			objCB.TexTransform = XMMatrixTranspose(ritem->TexTransform);
-
-			objCB.BonePaletteOffset = ritem->BonePaletteOffset;
-
-			mpCurrentFrameResource->ObjectCB.CopyCB(objCB, ritem->ObjectCBIndex);
-		}
-	}
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateMaterialCB() {
- 	for (auto& matData : mMaterials) {
-		MaterialCB matCB{};
-
-		matCB.Albedo = matData.Albedo;
-		matCB.Roughness = matData.Roughness;
-		matCB.Metalness = matData.Metalness;
-		matCB.Specular = matData.Specular;
-		matCB.MatTransform = matData.MatTransform;
-
-		mpCurrentFrameResource->MaterialCB.CopyCB(matCB, matData.MaterialCBIndex);
-	}
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateProjectToCubeCB() {
-	auto environmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
-	auto size = environmentManager->GetReflectionProbeCount();
-
-	for (UINT i = 0; i < size; ++i) {
-		ProjectToCubeCB  projToCubeCB{};
-
-		auto reflectionProbe = environmentManager->GetReflectionProbe(i);
-		if (reflectionProbe == nullptr) continue;
-
-		auto length = reflectionProbe->BoxExtents.Length();
-		auto world = reflectionProbe->World;
-
-		// 프로브의 월드 위치입니다.
-		const Vec4 eye = XMVector3TransformCoord(XMVectorSet(0.f, 0.f, 0.f, 1.f), world);
-
-		// 프로브의 회전을 반영한 월드 축입니다.
-		const Vec4 axisX = XMVector3Normalize(
-			XMVector3TransformNormal(UnitVector::RightVector, world));
-		const Vec4 axisY = XMVector3Normalize(
-			XMVector3TransformNormal(UnitVector::UpVector, world));
-		const Vec4 axisZ = XMVector3Normalize(
-			XMVector3TransformNormal(UnitVector::ForwardVector, world));
-
-		projToCubeCB.Proj = XMMatrixTranspose(XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.f, 0.1f, 100.f));
-
-		// +X
-		projToCubeCB.Views[0] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye + axisX, axisY));
-		// -X
-		projToCubeCB.Views[1] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye - axisX, axisY));
-		// +Y
-		projToCubeCB.Views[2] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye + axisY, -axisZ));
-		// -Y
-		projToCubeCB.Views[3] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye - axisY, axisZ));
-		// +Z
-		projToCubeCB.Views[4] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye + axisZ, axisY));
-		// -Z
-		projToCubeCB.Views[5] = XMMatrixTranspose(XMMatrixLookAtLH(eye, eye - axisZ, axisY));
-
-		mpCurrentFrameResource->ProjectToCubeCB.CopyCB(projToCubeCB, i);
-	}
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateAmbientOcclusionCB() {
-	const auto ssao = RENDER_PASS_MANAGER->Get<D3D12Ssao>();;
-
-	const auto View = mCamera.ViewMatrix;
-	const auto Proj = mCamera.ProjMatrix;
-
-	auto det = XMMatrixDeterminant(Proj);
-	const Mat4 invProj = XMMatrixInverse(&det, Proj);
-
-	AmbientOcclusionCB aoCB{};
-	aoCB.View = XMMatrixTranspose(View);
-	aoCB.Proj = XMMatrixTranspose(Proj);
-	aoCB.InvProj = XMMatrixTranspose(invProj);
-
-	// NDC의 [-1, +1]² 범위를 텍스처 좌표의 [0, 1]² 범위로 변환합니다.
-	const Mat4 T(
-		0.5f,  0.0f, 0.0f, 0.0f,
-		0.0f, -0.5f, 0.0f, 0.0f,
-		0.0f,  0.0f, 1.0f, 0.0f,
-		0.5f,  0.5f, 0.0f, 1.0f
-	);
-	XMStoreFloat4x4(&aoCB.ProjTex, XMMatrixTranspose(Proj * T));
-
-	//if (mpShadingArgumentSet->RaytracingEnabled) {
-	//	const BOOL CheckboardRayGeneration = mpShadingArgumentSet->RTAO.CheckboardRayGeneration;
-	//	const UINT PixelStepX = CheckboardRayGeneration ? 2 : 1;
-	//
-	//	aoCB.TextureDim = { Foundation::Util::D3D12Util::CeilDivide(mClientWidth, PixelStepX), mClientHeight };
-	//
-	//	aoCB.OcclusionRadius = mpShadingArgumentSet->RTAO.OcclusionRadius;
-	//	aoCB.OcclusionFadeStart = mpShadingArgumentSet->RTAO.OcclusionFadeStart;
-	//	aoCB.OcclusionFadeEnd = mpShadingArgumentSet->RTAO.OcclusionFadeEnd;
-	//	aoCB.SurfaceEpsilon = mpShadingArgumentSet->RTAO.SurfaceEpsilon;
-	//	aoCB.SampleCount = mpShadingArgumentSet->RTAO.SampleCount;
-	//	aoCB.CheckerboardRayGenEnabled = CheckboardRayGeneration;
-	//	aoCB.EvenPixelsActivated = mpShadingArgumentSet->RTAO.CheckerboardGenerateRaysForEvenPixels;
-	//}
-	//else 
-	{
-		aoCB.TextureDim = { 
-			static_cast<UINT>(mSwapChain->GetScreenViewport().Width), 
-			static_cast<UINT>(mSwapChain->GetScreenViewport().Height) };
-
-		const auto& ssao = SHADER_ARGUMENT_MANAGER->SSAO;
-
-		aoCB.OcclusionRadius = ssao.OcclusionRadius;
-		aoCB.OcclusionFadeStart = ssao.OcclusionFadeStart;
-		aoCB.OcclusionFadeEnd = ssao.OcclusionFadeEnd;
-		aoCB.OcclusionStrength = ssao.OcclusionStrength;
-		aoCB.SurfaceEpsilon = ssao.SurfaceEpsilon;
-		aoCB.SampleCount = ssao.SampleCount;
-		aoCB.CheckerboardRayGenEnabled = FALSE;
-		aoCB.EvenPixelsActivated = FALSE;
-	}
-
-	aoCB.FrameCount = static_cast<UINT>(mpCurrentFrameResource->mFrameFence);
-
-	mpCurrentFrameResource->AmbientOcclusionCB.CopyCB(aoCB);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateCalcLocalMeanVarianceCB() {
-	CalcLocalMeanVarianceCB localMeanCB{};
-
-	const auto& rtao = SHADER_ARGUMENT_MANAGER->RTAO;
-
-	const BOOL CheckboardRayGeneration = SHADER_ARGUMENT_MANAGER->RaytracingEnabled ?
-		rtao.CheckboardRayGeneration : FALSE;
-	const UINT PixelStepY = CheckboardRayGeneration ? 2 : 1;
-
-	localMeanCB.TextureDim = {
-		static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-		static_cast<UINT>(mSwapChain->GetScreenViewport().Height) };
-	localMeanCB.KernelWidth = 9;
-	localMeanCB.KernelRadius = 9 >> 1;
-	localMeanCB.CheckerboardSamplingEnabled = CheckboardRayGeneration;
-	localMeanCB.EvenPixelActivated = rtao.CheckerboardGenerateRaysForEvenPixels;
-	localMeanCB.PixelStepY = PixelStepY;
-
-	mpCurrentFrameResource->CalcLocalMeanVarianceCB.CopyCB(localMeanCB);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateBlendWithCurrentFrameCB() {
-	BlendWithCurrentFrameCB blendFrameCB{};
-
-	const auto raytracing = SHADER_ARGUMENT_MANAGER->RaytracingEnabled;
-
-	const auto& rtao = SHADER_ARGUMENT_MANAGER->RTAO;
-	const auto& blend = rtao.BlendWithCurrentFrame;
-
-	blendFrameCB.StdDevGamma = blend.StdDevGamma;
-	blendFrameCB.ClampCachedValues = blend.UseClamping;
-	blendFrameCB.ClampingMinStdDevTolerance = blend.MinStdDevTolerance;
-
-	blendFrameCB.ClampDifferenceToTsppScale = blend.ClampDifferenceToTSPPScale;
-	blendFrameCB.ForceUseMinSmoothingFactor = FALSE;
-	blendFrameCB.MinSmoothingFactor = 1.f / rtao.MaxTSPP;
-	blendFrameCB.MinTsppToUseTemporalVariance = blend.MinTSPPToUseTemporalVariance;
-
-	blendFrameCB.BlurStrengthMaxTspp = blend.LowTSPPMaxTSPP;
-	blendFrameCB.BlurDecayStrength = blend.LowTSPPDecayConstant;
-	blendFrameCB.CheckerboardEnabled = raytracing ? rtao.CheckboardRayGeneration : FALSE;
-	blendFrameCB.CheckerboardEvenPixelActivated = raytracing ? 
-		rtao.CheckerboardGenerateRaysForEvenPixels : FALSE;
-
-	mpCurrentFrameResource->BlendWithCurrentFrameCB.CopyCB(blendFrameCB);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateCrossBilateralFilterCB() {
-	CrossBilateralFilterCB filterCB{};
-
-	filterCB.DepthNumMantissaBits = D3D12Util::NumMantissaBitsInFloatFormat(16);
-	filterCB.DepthSigma = 1.f;
-
-	mpCurrentFrameResource->CrossBilateralFilterCB.CopyCB(filterCB);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateAtrousWaveletTransformFilterCB() {
-	AtrousWaveletTransformFilterCB filterCB{};
-
-	const auto& rtao = SHADER_ARGUMENT_MANAGER->RTAO;
-	const auto& atrous = rtao.AtrousWaveletTransformFilter;
-
-	filterCB.TextureDim = {
-		static_cast<UINT>(mSwapChain->GetScreenViewport().Width),
-		static_cast<UINT>(mSwapChain->GetScreenViewport().Height) };
-	filterCB.DepthWeightCutoff = atrous.DepthWeightCutoff;
-	filterCB.UsingBilateralDownsamplingBuffers = FALSE;
-
-	// 적응형 커널 반경에 적용할 회전을 설정합니다.
-	FLOAT kernelRadiusLerfCoef = 0;
-	if (atrous.KernelRadiusRotateKernelEnabled) {
-		static UINT frameID = 0;
-		UINT i = frameID++ % atrous.KernelRadiusRotateKernelNumCycles;
-		kernelRadiusLerfCoef = i / static_cast<FLOAT>(atrous.KernelRadiusRotateKernelNumCycles);
-	}
-
-	filterCB.UseAdaptiveKernelSize = atrous.UseAdaptiveKernelSize;
-	filterCB.KernelRadiusLerfCoef = kernelRadiusLerfCoef;
-	filterCB.MinKernelWidth = atrous.FilterMinKernelWidth;
-	filterCB.MaxKernelWidth = static_cast<UINT>((atrous.FilterMaxKernelWidthPercentage / 100.f)
-		* static_cast<UINT>(mSwapChain->GetScreenViewport().Height));
-
-	filterCB.PerspectiveCorrectDepthInterpolation = atrous.PerspectiveCorrectDepthInterpolation;
-	filterCB.MinVarianceToDenoise = atrous.MinVarianceToDenoise;
-
-	filterCB.ValueSigma = atrous.ValueSigma;
-	filterCB.DepthSigma = atrous.DepthSigma;
-	filterCB.NormalSigma = atrous.NormalSigma;
-	filterCB.FovY = mCamera.FovY;
-
-	filterCB.DepthNumMantissaBits = D3D12Util::NumMantissaBitsInFloatFormat(16);
-
-	mpCurrentFrameResource->AtrousWaveletTransformFilterCB.CopyCB(filterCB);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateBoneSB() {
-	const UINT capacity = 1024; // 방금 생성한 리소스와 크기가 같습니다.
-	const UINT count = static_cast<UINT>(mCurrentFrameBonePalette.size());
-
-	if (count > capacity)
-		ReturnFalse("Bone palette overflow: {} > {}", count, capacity);
-
-	for (UINT i = 0; i < count; ++i) {
-		mpCurrentFrameResource->BoneSB[D3D12FrameResource::CurrentBonePaletteIndex]
-			.CopyData(i, XMMatrixTranspose(mCurrentFrameBonePalette[i]));
-
-		mpCurrentFrameResource->BoneSB[D3D12FrameResource::PreviousBonePaletteIndex]
-			.CopyData(i, XMMatrixTranspose(mPreviousFrameBonePalette[i]));
-	}
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateProbeSB() {
-	const auto envrionmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
-	const auto count = envrionmentManager->GetReflectionProbeCount();
-
-	for (UINT i = 0; i < count; ++i) {
-		const auto reflectionProbeSlot = envrionmentManager->GetReflectionProbeSlot(i);
-		if (reflectionProbeSlot == nullptr) continue;
-
-		const auto& reflectionProbe = reflectionProbeSlot->Desc;
-
-		ReflectionProbeMetaData probeData{};
-		probeData.World = XMMatrixTranspose(reflectionProbe.World);
-		probeData.InvWorld = XMMatrixTranspose(reflectionProbe.World.Invert());
-
-		probeData.BoxExtents = reflectionProbe.BoxExtents;
-		probeData.Radius = reflectionProbe.Radius;
-
-		probeData.Shape = reflectionProbe.Shape;
-		probeData.IBLIndex = reflectionProbeSlot->TextureIndex;
-		probeData.Priority = reflectionProbe.Priority;
-		probeData.Flags = reflectionProbe.Enabled ? 1 : 0;
-
-		probeData.BlendDistance = reflectionProbe.BlendDistance;
-		probeData.UseBoxProjection = reflectionProbe.UseBoxProjection;
-
-		mpCurrentFrameResource->ProbeSB.CopyData(i, probeData);
-	}
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateDebugLineVB() {
-	auto envrionmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
-	auto debug = RENDER_PASS_MANAGER->Get<D3D12Debug>();
-
-	auto count = envrionmentManager->GetReflectionProbeCount();
-	for (UINT i = 0; i < count; ++i) {
-		auto reflectionProbe = envrionmentManager->GetReflectionProbe(i);
-		if (reflectionProbe == nullptr) continue;
-
-		debug->BuildReflectionProbeDebugLines(*reflectionProbe);
-	}
-
-	for (const auto& shape : mDebugColliderShapes) {
-		auto status = shape.Flags & (EDebugColliderFlags::E_Trigger | EDebugColliderFlags::E_Collided);
-		auto color = status ? Vec4(1.f, 0.f, 0.f, 1.f) : Vec4(0.f, 1.f, 0.f, 1.f);
-		if (shape.Type == ECollider::E_Box) {
-			debug->AddWireBox(shape.World, shape.HalfExtents, color);
-		}
-		else if (shape.Type == ECollider::E_Sphere) {
-			debug->AddWireSphere(shape.World, shape.Radius, color, 8, 16);
-		}
-		else if (shape.Type == ECollider::E_Capsule) {
-			debug->AddWireCapsule(shape.World, shape.Radius, shape.HalfSegment, color);
-		}
-	}
-
-	const auto& vertices = debug->GetDebugLineVertices();
-	for (UINT i = 0; i < vertices.size(); ++i) 
-		mpCurrentFrameResource->DebugLineVB.CopyData(i, vertices[i]);
-
-	return true;
-}
-
-bool D3D12Renderer::UpdateScreenSpaceReflectionCB() {
-	ScreenSpaceReflectionCB ssrCB{};
-
-	ssrCB.RayLength = SHADER_ARGUMENT_MANAGER->SSR.RayLength;
-	ssrCB.NoiseIntensity = SHADER_ARGUMENT_MANAGER->SSR.NoiseIntensity;
-	ssrCB.StepCount = SHADER_ARGUMENT_MANAGER->SSR.StepCount;
-	ssrCB.BackStepCount = SHADER_ARGUMENT_MANAGER->SSR.BackStepCount;
-
-	ssrCB.DepthThreshold = SHADER_ARGUMENT_MANAGER->SSR.DepthThreshold;
-	ssrCB.Thickness = SHADER_ARGUMENT_MANAGER->SSR.Thickness;
-	ssrCB.Resolution = SHADER_ARGUMENT_MANAGER->SSR.Resolution;
-	ssrCB.MaxDistance = SHADER_ARGUMENT_MANAGER->SSR.MaxDistance;
-
-	mpCurrentFrameResource->ScreenSpaceReflectionCB.CopyCB(ssrCB);
 
 	return true;
 }
 
 bool D3D12Renderer::DrawScene() {
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+	const auto RenderDepth = RENDER_PASS_MANAGER->Get<D3D12RenderDepth>();
+
 	std::vector<D3D12RenderItem*> staticRitems{};
 	for (const auto& ritem : mRenderItems[D3D12Renderer::E_Static])
 		staticRitems.push_back(ritem.get());
@@ -1590,12 +1004,12 @@ bool D3D12Renderer::DrawScene() {
 	auto gbuffer = RENDER_PASS_MANAGER->Get<D3D12GBuffer>();
 	CheckReturn(gbuffer->DrawGBuffer(
 		mpCurrentFrameResource,
-		mSwapChain->GetScreenViewport(),
-		mSwapChain->GetScissorRect(),
-		mSwapChain->GetSceneMap(),
-		mSwapChain->GetSceneMapRtv(),
-		mDepthStencilBuffer->GetDepthStencilBuffer(),
-		mDepthStencilBuffer->GetDepthStencilBufferDsv(),
+		SwapChain->GetScreenViewport(),
+		SwapChain->GetScissorRect(),
+		SwapChain->GetSceneMap(),
+		SwapChain->GetSceneMapRtv(),
+		RenderDepth->GetDepthStencilBuffer(),
+		RenderDepth->GetDepthStencilBufferDsv(),
 		staticRitems,
 		skinnedRitems,
 		0.2f, 0.1f));
@@ -1603,8 +1017,8 @@ bool D3D12Renderer::DrawScene() {
 	const auto svgf = RENDER_PASS_MANAGER->Get<D3D12Svgf>();
 	CheckReturn(svgf->CalculateDepthParticalDerivative(
 		mpCurrentFrameResource,
-		mDepthStencilBuffer->GetDepthStencilBuffer(),
-		mDepthStencilBuffer->GetDepthStencilBufferSrv()));
+		RenderDepth->GetDepthStencilBuffer(),
+		RenderDepth->GetDepthStencilBufferSrv()));
 
 	std::vector<const LightData*> lights{};
 	for (const auto& light : mLights) lights.push_back(&light);
@@ -1624,12 +1038,12 @@ bool D3D12Renderer::DrawScene() {
 	auto environmentManager = RENDER_PASS_MANAGER->Get<D3D12EnvironmentManager>();
 	CheckReturn(environmentManager->DrawSkySphere(
 		mpCurrentFrameResource,
-		mSwapChain->GetScreenViewport(),
-		mSwapChain->GetScissorRect(),
-		mSwapChain->GetHdrMap(),
-		mSwapChain->GetHdrMapRtv(),
-		mDepthStencilBuffer->GetDepthStencilBuffer(),
-		mDepthStencilBuffer->GetDepthStencilBufferDsv(),
+		SwapChain->GetScreenViewport(),
+		SwapChain->GetScissorRect(),
+		SwapChain->GetHdrMap(),
+		SwapChain->GetHdrMapRtv(),
+		RenderDepth->GetDepthStencilBuffer(),
+		RenderDepth->GetDepthStencilBufferDsv(),
 		skySphere));
 
 	auto volumetricLight = RENDER_PASS_MANAGER->Get<D3D12VolumetricLight>();
@@ -1643,12 +1057,12 @@ bool D3D12Renderer::DrawScene() {
 
 		CheckReturn(volumetricLight->ApplyFog(
 			mpCurrentFrameResource,
-			mSwapChain->GetHdrMap(),
-			mSwapChain->GetHdrMapRtv(),
+			SwapChain->GetHdrMap(),
+			SwapChain->GetHdrMapRtv(),
 			gbuffer->GetPositionMap(),
 			gbuffer->GetPositionMapSrv(),
-			mSwapChain->GetScreenViewport(),
-			mSwapChain->GetScissorRect(),
+			SwapChain->GetScreenViewport(),
+			SwapChain->GetScissorRect(),
 			mCamera.NearZ,
 			mCamera.FarZ));
 	}
@@ -1657,12 +1071,12 @@ bool D3D12Renderer::DrawScene() {
 		auto bloom = RENDER_PASS_MANAGER->Get<D3D12Bloom>();
 		CheckReturn(bloom->ApplyBloom(
 			mpCurrentFrameResource,
-			mSwapChain->GetScreenViewport(),
-			mSwapChain->GetScissorRect(),
-			mSwapChain->GetHdrMap(),
-			mSwapChain->GetHdrMapRtv(),
-			mSwapChain->GetHdrMapCopy(),
-			mSwapChain->GetHdrMapSrv()));
+			SwapChain->GetScreenViewport(),
+			SwapChain->GetScissorRect(),
+			SwapChain->GetHdrMap(),
+			SwapChain->GetHdrMapRtv(),
+			SwapChain->GetHdrMapCopy(),
+			SwapChain->GetHdrMapSrv()));
 	}
 
 	CheckReturn(ApplyEyeAdaption());
@@ -1670,7 +1084,7 @@ bool D3D12Renderer::DrawScene() {
 	const auto& dofSettings = SHADER_ARGUMENT_MANAGER->DOF;
 	if (dofSettings.Enabled) {
 		auto dof = RENDER_PASS_MANAGER->Get<D3D12Dof>();
-		const auto depthSrv = mDepthStencilBuffer->GetDepthStencilBufferSrv();
+		const auto depthSrv = RenderDepth->GetDepthStencilBufferSrv();
 		CheckReturn(dof->CalcFocalDistance(
 			mpCurrentFrameResource,
 			gbuffer->GetPositionMap(),
@@ -1678,18 +1092,18 @@ bool D3D12Renderer::DrawScene() {
 
 		CheckReturn(dof->CircleOfConfusion(
 			mpCurrentFrameResource,
-			mDepthStencilBuffer->GetDepthStencilBuffer(),
+			RenderDepth->GetDepthStencilBuffer(),
 			depthSrv,
 			dofSettings.FocusRange));
 
 		CheckReturn(dof->Bokeh(
 			mpCurrentFrameResource,
-			mSwapChain->GetScreenViewport(),
-			mSwapChain->GetScissorRect(),
-			mSwapChain->GetHdrMap(),
-			mSwapChain->GetHdrMapRtv(),
-			mSwapChain->GetHdrMapCopy(),
-			mSwapChain->GetHdrMapCopySrv(),
+			SwapChain->GetScreenViewport(),
+			SwapChain->GetScissorRect(),
+			SwapChain->GetHdrMap(),
+			SwapChain->GetHdrMapRtv(),
+			SwapChain->GetHdrMapCopy(),
+			SwapChain->GetHdrMapCopySrv(),
 			depthSrv,
 			dofSettings.BokehSampleCount,
 			dofSettings.BokehRadius,
@@ -1700,36 +1114,40 @@ bool D3D12Renderer::DrawScene() {
 
 		CheckReturn(dof->BokehBlur(
 			mpCurrentFrameResource,
-			mSwapChain->GetScreenViewport(),
-			mSwapChain->GetScissorRect(),
-			mSwapChain->GetHdrMap(),
-			mSwapChain->GetHdrMapRtv(),
-			mSwapChain->GetHdrMapCopy(),
-			mSwapChain->GetHdrMapCopySrv(),
+			SwapChain->GetScreenViewport(),
+			SwapChain->GetScissorRect(),
+			SwapChain->GetHdrMap(),
+			SwapChain->GetHdrMapRtv(),
+			SwapChain->GetHdrMapCopy(),
+			SwapChain->GetHdrMapCopySrv(),
 			depthSrv,
 			dofSettings.BokehRadius * dofSettings.BokehSampleCount,
 			dofSettings.ProtectDepthEdges));
 	}
 
-	const bool dlssEnabled = mSwapChain->IsDlssEnabled();
-	auto hdrMap = mSwapChain->GetHdrMap();
-	auto hdrSrv = mSwapChain->GetHdrMapSrv();
+	const bool dlssEnabled = SwapChain->IsDlssEnabled();
+	auto hdrMap = SwapChain->GetHdrMap();
+	auto hdrSrv = SwapChain->GetHdrMapSrv();
 	if (dlssEnabled) {
 		CheckReturn(gbuffer->DrawBackgroundVelocity(mpCurrentFrameResource,
-			mSwapChain->GetScreenViewport(), mSwapChain->GetScissorRect(),
-			mDepthStencilBuffer->GetDepthStencilBuffer(), mDepthStencilBuffer->GetDepthStencilBufferDsv()));
+			SwapChain->GetScreenViewport(), SwapChain->GetScissorRect(),
+			RenderDepth->GetDepthStencilBuffer(), RenderDepth->GetDepthStencilBufferDsv()));
+
 		CheckReturn(gbuffer->CopyDepth(mpCurrentFrameResource,
-			mSwapChain->GetScreenViewport(), mSwapChain->GetScissorRect(),
-			mDepthStencilBuffer->GetDepthStencilBuffer(), mDepthStencilBuffer->GetDepthStencilBufferSrv(),
-			mSwapChain->GetDlssDepth(), mSwapChain->GetDlssDepthRtv()));
+			SwapChain->GetScreenViewport(), SwapChain->GetScissorRect(),
+			RenderDepth->GetDepthStencilBuffer(), RenderDepth->GetDepthStencilBufferSrv(),
+			SwapChain->GetDlssDepth(), SwapChain->GetDlssDepthRtv()));
+
 		if (EvaluateDlss(gbuffer->GetVelocityMap())) {
-			hdrMap = mSwapChain->GetDlssOutput();
-			hdrSrv = mSwapChain->GetDlssOutputSrv();
+			hdrMap = SwapChain->GetDlssOutput();
+			hdrSrv = SwapChain->GetDlssOutputSrv();
 		}
 		else {
 			Logln("[Streamline] DLSS evaluation failed. Restoring native rendering on the next frame.");
+
 			mbDlssAvailable = false;
-			const auto& outputViewport = mSwapChain->GetOutputViewport();
+
+			const auto& outputViewport = SwapChain->GetOutputViewport();
 			CheckReturn(OnResize(static_cast<unsigned>(outputViewport.Width), static_cast<unsigned>(outputViewport.Height)));
 		}
 	}
@@ -1738,10 +1156,10 @@ bool D3D12Renderer::DrawScene() {
 	auto eyeAdaption = RENDER_PASS_MANAGER->Get<D3D12EyeAdaption>();
 	CheckReturn(toneMapping->Apply(
 		mpCurrentFrameResource,
-		mSwapChain->GetOutputViewport(),
-		mSwapChain->GetOutputScissorRect(),
-		mSwapChain->GetSceneMap(),
-		mSwapChain->GetSceneMapRtv(),
+		SwapChain->GetOutputViewport(),
+		SwapChain->GetOutputScissorRect(),
+		SwapChain->GetSceneMap(),
+		SwapChain->GetSceneMapRtv(),
 		hdrMap,
 		hdrSrv,
 		eyeAdaption->GetExposureMap(),
@@ -1751,24 +1169,24 @@ bool D3D12Renderer::DrawScene() {
 		auto gammaCorrection = RENDER_PASS_MANAGER->Get<D3D12GammaCorrection>();
 		CheckReturn(gammaCorrection->Apply(
 			mpCurrentFrameResource,
-			mSwapChain->GetOutputViewport(),
-			mSwapChain->GetOutputScissorRect(),
-			mSwapChain->GetSceneMap(),
-			mSwapChain->GetSceneMapRtv(),
-			mSwapChain->GetSceneMapCopy(),
-			mSwapChain->GetSceneMapCopySrv()));
+			SwapChain->GetOutputViewport(),
+			SwapChain->GetOutputScissorRect(),
+			SwapChain->GetSceneMap(),
+			SwapChain->GetSceneMapRtv(),
+			SwapChain->GetSceneMapCopy(),
+			SwapChain->GetSceneMapCopySrv()));
 	}
 
 	if (!dlssEnabled && SHADER_ARGUMENT_MANAGER->TAA.Enabled) {
 		auto taa = RENDER_PASS_MANAGER->Get<D3D12Taa>();
 		CheckReturn(taa->ApplyTAA(
 			mpCurrentFrameResource,
-			mSwapChain->GetScreenViewport(),
-			mSwapChain->GetScissorRect(),
-			mSwapChain->GetSceneMap(),
-			mSwapChain->GetSceneMapRtv(),
-			mSwapChain->GetSceneMapCopy(),
-			mSwapChain->GetSceneMapCopySrv(),
+			SwapChain->GetScreenViewport(),
+			SwapChain->GetScissorRect(),
+			SwapChain->GetSceneMap(),
+			SwapChain->GetSceneMapRtv(),
+			SwapChain->GetSceneMapCopy(),
+			SwapChain->GetSceneMapCopySrv(),
 			gbuffer->GetVelocityMap(),
 			gbuffer->GetVelocityMapSrv()));
 	}
@@ -1777,14 +1195,14 @@ bool D3D12Renderer::DrawScene() {
 		auto motionBlur = RENDER_PASS_MANAGER->Get<D3D12MotionBlur>();
 		CheckReturn(motionBlur->ApplyMotionBlur(
 			mpCurrentFrameResource,
-			mSwapChain->GetOutputViewport(),
-			mSwapChain->GetOutputScissorRect(),
-			mSwapChain->GetSceneMap(),
-			mSwapChain->GetSceneMapRtv(),
-			mSwapChain->GetSceneMapCopy(),
-			mSwapChain->GetSceneMapCopySrv(),
-			mDepthStencilBuffer->GetDepthStencilBuffer(),
-			mDepthStencilBuffer->GetDepthStencilBufferSrv(),
+			SwapChain->GetOutputViewport(),
+			SwapChain->GetOutputScissorRect(),
+			SwapChain->GetSceneMap(),
+			SwapChain->GetSceneMapRtv(),
+			SwapChain->GetSceneMapCopy(),
+			SwapChain->GetSceneMapCopySrv(),
+			RenderDepth->GetDepthStencilBuffer(),
+			RenderDepth->GetDepthStencilBufferSrv(),
 			gbuffer->GetVelocityMap(),
 			gbuffer->GetVelocityMapSrv()));
 	}
@@ -1793,35 +1211,37 @@ bool D3D12Renderer::DrawScene() {
 		auto vignette = RENDER_PASS_MANAGER->Get<D3D12Vignette>();
 		CheckReturn(vignette->ApplyVignette(
 			mpCurrentFrameResource,
-			mSwapChain->GetOutputViewport(),
-			mSwapChain->GetOutputScissorRect(),
-			mSwapChain->GetSceneMap(),
-			mSwapChain->GetSceneMapRtv(),
-			mSwapChain->GetSceneMapCopy(),
-			mSwapChain->GetSceneMapCopySrv()));
+			SwapChain->GetOutputViewport(),
+			SwapChain->GetOutputScissorRect(),
+			SwapChain->GetSceneMap(),
+			SwapChain->GetSceneMapRtv(),
+			SwapChain->GetSceneMapCopy(),
+			SwapChain->GetSceneMapCopySrv()));
 	}
 
-	auto overlayDepth = mDepthStencilBuffer.get();
+	D3D12DepthStencilBuffer* overlayDepth = RenderDepth;
 	if (dlssEnabled) {
-		overlayDepth = mOutputDepth.get();
+		const auto OutputDepth = RENDER_PASS_MANAGER->Get<D3D12OutputDepth>();
+		overlayDepth = OutputDepth;
+
 		CheckReturn(gbuffer->UpscaleDepth(mpCurrentFrameResource,
-			mSwapChain->GetOutputViewport(), mSwapChain->GetOutputScissorRect(),
-			mDepthStencilBuffer->GetDepthStencilBuffer(), mDepthStencilBuffer->GetDepthStencilBufferSrv(),
+			SwapChain->GetOutputViewport(), SwapChain->GetOutputScissorRect(),
+			RenderDepth->GetDepthStencilBuffer(), RenderDepth->GetDepthStencilBufferSrv(),
 			overlayDepth->GetDepthStencilBuffer(), overlayDepth->GetDepthStencilBufferDsv()));
 	}
 
 	auto gizmo = RENDER_PASS_MANAGER->Get<D3D12Gizmo>();
 	CheckReturn(gizmo->DrawAxisLine(
-		mpCurrentFrameResource, mSwapChain->GetSceneMap(), mSwapChain->GetSceneMapRtv(),
+		mpCurrentFrameResource, SwapChain->GetSceneMap(), SwapChain->GetSceneMapRtv(),
 		overlayDepth->GetDepthStencilBuffer(), overlayDepth->GetDepthStencilBufferDsv()));
 	CheckReturn(gizmo->DrawAxisCap(
-		mpCurrentFrameResource, mSwapChain->GetSceneMap(), mSwapChain->GetSceneMapRtv(),
+		mpCurrentFrameResource, SwapChain->GetSceneMap(), SwapChain->GetSceneMapRtv(),
 		overlayDepth->GetDepthStencilBuffer(), overlayDepth->GetDepthStencilBufferDsv()));
 
 	auto debug = RENDER_PASS_MANAGER->Get<D3D12Debug>();
 	CheckReturn(debug->DrawDebugLines(
-		mpCurrentFrameResource, mSwapChain->GetOutputViewport(), mSwapChain->GetOutputScissorRect(),
-		mSwapChain->GetSceneMap(), mSwapChain->GetSceneMapRtv(),
+		mpCurrentFrameResource, SwapChain->GetOutputViewport(), SwapChain->GetOutputScissorRect(),
+		SwapChain->GetSceneMap(), SwapChain->GetSceneMapRtv(),
 		overlayDepth->GetDepthStencilBuffer(), overlayDepth->GetDepthStencilBufferDsv()));
 
 	return true;
@@ -1842,7 +1262,9 @@ bool D3D12Renderer::EvaluateDlss(GpuResource* velocityMap) {
 		return result;
 	};
 
-	const auto& viewport = mSwapChain->GetScreenViewport();
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	const auto& viewport = SwapChain->GetScreenViewport();
 	const auto right = mCamera.Up.Cross(mCamera.Direction);
 
 	sl::Constants constants{};
@@ -1850,7 +1272,7 @@ bool D3D12Renderer::EvaluateDlss(GpuResource* velocityMap) {
 	constants.clipToCameraView = toStreamlineMatrix(XMMatrixInverse(nullptr, projection));
 	constants.clipToPrevClip = toStreamlineMatrix(clipToPreviousClip);
 	constants.prevClipToClip = toStreamlineMatrix(XMMatrixInverse(nullptr, clipToPreviousClip));
-	constants.jitterOffset = { mDlssJitter.x * viewport.Width * 0.5f, -mDlssJitter.y * viewport.Height * 0.5f };
+	constants.jitterOffset = { mJitteredOffset.x * viewport.Width * 0.5f, -mJitteredOffset.y * viewport.Height * 0.5f };
 	// The G-buffer stores current minus previous in top-left UV coordinates.
 	constants.mvecScale = { -1.f, -1.f };
 	constants.cameraPos = { mCamera.Position.x, mCamera.Position.y, mCamera.Position.z };
@@ -1860,7 +1282,7 @@ bool D3D12Renderer::EvaluateDlss(GpuResource* velocityMap) {
 	constants.cameraNear = mCamera.NearZ;
 	constants.cameraFar = mCamera.FarZ;
 	constants.cameraFOV = mCamera.FovY;
-	constants.cameraAspectRatio = mSwapChain->GetOutputViewport().Width / mSwapChain->GetOutputViewport().Height;
+	constants.cameraAspectRatio = SwapChain->GetOutputViewport().Width / SwapChain->GetOutputViewport().Height;
 	constants.depthInverted = sl::Boolean::eFalse;
 	constants.cameraMotionIncluded = sl::Boolean::eTrue;
 	constants.motionVectors3D = sl::Boolean::eFalse;
@@ -1869,9 +1291,9 @@ bool D3D12Renderer::EvaluateDlss(GpuResource* velocityMap) {
 
 	CheckReturn(mCommandObject->ResetDirectCommandList(mpCurrentFrameResource->FrameCommandAllocator()));
 	const auto commands = mCommandObject->GetDirectCommandList();
-	const auto color = mSwapChain->GetHdrMap();
-	const auto output = mSwapChain->GetDlssOutput();
-	const auto depth = mSwapChain->GetDlssDepth();
+	const auto color = SwapChain->GetHdrMap();
+	const auto output = SwapChain->GetDlssOutput();
+	const auto depth = SwapChain->GetDlssDepth();
 	const auto describe = [](GpuResource* resource) -> StreamlineRuntime::Resource {
 		return { resource->Resource(), static_cast<unsigned>(resource->State()) };
 	};
@@ -1888,7 +1310,7 @@ bool D3D12Renderer::EvaluateDlss(GpuResource* velocityMap) {
 
 	if (!evaluated) return false;
 	if (mbResetDlssHistory) {
-		const auto& outputViewport = mSwapChain->GetOutputViewport();
+		const auto& outputViewport = SwapChain->GetOutputViewport();
 		Logln("[Streamline] DLSS Balanced evaluated at {}x{} -> {}x{}",
 			viewport.Width, viewport.Height, outputViewport.Width, outputViewport.Height);
 	}
@@ -1907,12 +1329,14 @@ bool D3D12Renderer::DrawEditor() {
 	const auto CmdList = mCommandObject->GetDirectCommandList();
 	CheckReturn(mDescriptorHeap->SetDescriptorHeap(CmdList));
 
-	CmdList->RSSetViewports(1, &mSwapChain->GetOutputViewport());
-	CmdList->RSSetScissorRects(1, &mSwapChain->GetOutputScissorRect());
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
 
-	mSwapChain->GetCurrentBackBuffer()->Transite(CmdList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+	CmdList->RSSetViewports(1, &SwapChain->GetOutputViewport());
+	CmdList->RSSetScissorRects(1, &SwapChain->GetOutputScissorRect());
 
-	const auto rtv = mSwapChain->GetCurrentBackBufferRtv();
+	SwapChain->GetCurrentBackBuffer()->Transite(CmdList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+
+	const auto rtv = SwapChain->GetCurrentBackBufferRtv();
 
 	FLOAT clearValues[4] = { 0.1f, 0.1f, 0.1f, 1.f };
 	CmdList->ClearRenderTargetView(rtv, clearValues, 0, nullptr);
@@ -1927,7 +1351,7 @@ bool D3D12Renderer::DrawEditor() {
 	AddDisplayTexture("VelocityMap", static_cast<std::uint64_t>(gbuffer->GetVelocityMapSrv().ptr));
 	AddDisplayTexture("PositionMap", static_cast<std::uint64_t>(gbuffer->GetPositionMapSrv().ptr));
 
-	AddDisplayTexture("HdrMap", static_cast<std::uint64_t>(mSwapChain->GetHdrMapSrv().ptr));
+	AddDisplayTexture("HdrMap", static_cast<std::uint64_t>(SwapChain->GetHdrMapSrv().ptr));
 
 	AddDisplayTexture("Highlights_1/4", static_cast<std::uint64_t>(
 		bloom->GetHighlightMapSrv(Bloom::Resource::E_4thRes).ptr));
@@ -2147,12 +1571,13 @@ bool D3D12Renderer::DrawAO() {
 				}
 				// 2단계. 가려졌다가 드러난 픽셀에는 깊이 제약을 완화한 3×3 블러를 여러 번 적용합니다.
 				if (SHADER_ARGUMENT_MANAGER->SSAO.Denoiser.DisocclusionBlurEnabled) {
+					const auto RenderDepth = RENDER_PASS_MANAGER->Get<D3D12RenderDepth>();
 					const auto CurrAOResourceFrameIndex = ssao->CurrentTemporalAOFrameIndex();
 
 					CheckReturn(svgf->BlurDisocclusion(
 						mpCurrentFrameResource,
-						mDepthStencilBuffer->GetDepthStencilBuffer(),
-						mDepthStencilBuffer->GetDepthStencilBufferSrv(),
+						RenderDepth->GetDepthStencilBuffer(),
+						RenderDepth->GetDepthStencilBufferSrv(),
 						gbuffer->GetRMSMap(),
 						gbuffer->GetRMSMapSrv(),
 						ssao->GetTemporalAOCoefficientResource(CurrAOResourceFrameIndex),
@@ -2167,6 +1592,9 @@ bool D3D12Renderer::DrawAO() {
 }
 
 bool D3D12Renderer::ComputeBRDF() {
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+	const auto RenderDepth = RENDER_PASS_MANAGER->Get<D3D12RenderDepth>();
+
 	auto brdf = RENDER_PASS_MANAGER->Get<D3D12Brdf>();
 	auto gbuffer = RENDER_PASS_MANAGER->Get<D3D12GBuffer>();
 	auto shadow = RENDER_PASS_MANAGER->Get<D3D12Shadow>();
@@ -2175,16 +1603,16 @@ bool D3D12Renderer::ComputeBRDF() {
 
 	CheckReturn(brdf->ComputeBRDF(
 		mpCurrentFrameResource,
-		mSwapChain->GetScreenViewport(),
-		mSwapChain->GetScissorRect(),
-		mSwapChain->GetHdrMap(),
-		mSwapChain->GetHdrMapRtv(),
+		SwapChain->GetScreenViewport(),
+		SwapChain->GetScissorRect(),
+		SwapChain->GetHdrMap(),
+		SwapChain->GetHdrMapRtv(),
 		gbuffer->GetAlbedoMap(),
 		gbuffer->GetAlbedoMapSrv(),
 		gbuffer->GetNormalMap(),
 		gbuffer->GetNormalMapSrv(),
-		mDepthStencilBuffer->GetDepthStencilBuffer(),
-		mDepthStencilBuffer->GetDepthStencilBufferSrv(),
+		RenderDepth->GetDepthStencilBuffer(),
+		RenderDepth->GetDepthStencilBufferSrv(),
 		gbuffer->GetRMSMap(),
 		gbuffer->GetRMSMapSrv(),
 		gbuffer->GetPositionMap(),
@@ -2195,12 +1623,12 @@ bool D3D12Renderer::ComputeBRDF() {
 	if (SHADER_ARGUMENT_MANAGER->SSR.Enabled) {
 		CheckReturn(ssr->Run(
 			mpCurrentFrameResource,
-			mSwapChain->GetScreenViewport(),
-			mSwapChain->GetScissorRect(),
-			mSwapChain->GetHdrMap(),
-			mSwapChain->GetHdrMapSrv(),
-			mDepthStencilBuffer->GetDepthStencilBuffer(),
-			mDepthStencilBuffer->GetDepthStencilBufferSrv(),
+			SwapChain->GetScreenViewport(),
+			SwapChain->GetScissorRect(),
+			SwapChain->GetHdrMap(),
+			SwapChain->GetHdrMapSrv(),
+			RenderDepth->GetDepthStencilBuffer(),
+			RenderDepth->GetDepthStencilBufferSrv(),
 			gbuffer->GetNormalMap(),
 			gbuffer->GetNormalMapSrv(),
 			gbuffer->GetRMSMap(),
@@ -2236,18 +1664,18 @@ bool D3D12Renderer::ComputeBRDF() {
 
 	CheckReturn(brdf->IntegrateIrradiance(
 		mpCurrentFrameResource,
-		mSwapChain->GetScreenViewport(),
-		mSwapChain->GetScissorRect(),
-		mSwapChain->GetHdrMap(),
-		mSwapChain->GetHdrMapRtv(),
-		mSwapChain->GetHdrMapCopy(),
-		mSwapChain->GetHdrMapCopySrv(),
+		SwapChain->GetScreenViewport(),
+		SwapChain->GetScissorRect(),
+		SwapChain->GetHdrMap(),
+		SwapChain->GetHdrMapRtv(),
+		SwapChain->GetHdrMapCopy(),
+		SwapChain->GetHdrMapCopySrv(),
 		gbuffer->GetAlbedoMap(),
 		gbuffer->GetAlbedoMapSrv(),
 		gbuffer->GetNormalMap(),
 		gbuffer->GetNormalMapSrv(),
-		mDepthStencilBuffer->GetDepthStencilBuffer(),
-		mDepthStencilBuffer->GetDepthStencilBufferSrv(),
+		RenderDepth->GetDepthStencilBuffer(),
+		RenderDepth->GetDepthStencilBufferSrv(),
 		gbuffer->GetRMSMap(),
 		gbuffer->GetRMSMapSrv(),
 		gbuffer->GetPositionMap(),
@@ -2261,6 +1689,8 @@ bool D3D12Renderer::ComputeBRDF() {
 }
 
 bool D3D12Renderer::ApplyEyeAdaption() {
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
 	const auto eyeAdaption = RENDER_PASS_MANAGER->Get<D3D12EyeAdaption>();
 
 	CheckReturn(eyeAdaption->ClearHistogram(
@@ -2268,8 +1698,8 @@ bool D3D12Renderer::ApplyEyeAdaption() {
 
 	CheckReturn(eyeAdaption->BuildLuminanceHistogram(
 		mpCurrentFrameResource,
-		mSwapChain->GetHdrMap(),
-		mSwapChain->GetHdrMapSrv()));
+		SwapChain->GetHdrMap(),
+		SwapChain->GetHdrMapSrv()));
 
 	CheckReturn(eyeAdaption->PercentileExtract(
 		mpCurrentFrameResource));
@@ -2282,18 +1712,20 @@ bool D3D12Renderer::ApplyEyeAdaption() {
 }
 
 bool D3D12Renderer::PresentAndSignal() {
-	CheckReturn(mSwapChain->ReadyToPresent(mpCurrentFrameResource));
-	CheckReturn(PresentTiming.Measure([this] {
-		return mSwapChain->Present(mDevice->IsAllowingTearing());
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	CheckReturn(SwapChain->ReadyToPresent(mpCurrentFrameResource));
+	CheckReturn(PresentTiming.Measure([this, SwapChain] {
+		return SwapChain->Present(mDevice->IsAllowingTearing());
 	}));
-	mSwapChain->NextBackBuffer();
+	SwapChain->NextBackBuffer();
 	++mFrameIndex;
 
 	CheckReturn(mCommandObject->SignalFrame(mpCurrentFrameResource->mFrameFence));
 
 	auto debug = RENDER_PASS_MANAGER->Get<D3D12Debug>();
 	debug->ClearDebugLines();
-	mDebugColliderShapes.clear();
+	debug->ClearDebugCollisionShapes();
 
 	return true;
 }

@@ -3,6 +3,7 @@
 
 #include "Renderer/D3D12/D3D12Device.hpp"
 #include "Renderer/D3D12/D3D12Util.hpp"
+#include "Renderer/D3D12/D3D12SwapChain.hpp"
 #include "Renderer/D3D12/D3D12ShaderManager.hpp"
 #include "Renderer/D3D12/D3D12FrameResource.hpp"
 #include "Renderer/D3D12/D3D12CommandObject.hpp"
@@ -10,6 +11,8 @@
 #include "Renderer/D3D12/D3D12MeshData.hpp"
 #include "Renderer/D3D12/D3D12MaterialData.h"
 #include "Renderer/D3D12/D3D12GpuResource.hpp"
+
+using namespace DirectX;
 
 namespace {
 	const WCHAR* const HLSL_DrawAxisLine = L"D3D12DrawAxisLine.hlsl";
@@ -45,6 +48,11 @@ bool D3D12Gizmo::OnResize(unsigned width, unsigned height) {
 	return true;
 }
 
+bool D3D12Gizmo::Update(const D3D12RenderPassUpdateContext& context) {
+	CheckReturn(UpdateGizmoCB(context));
+
+	return true;
+}
 
 bool D3D12Gizmo::CompileShaders() {
 	// 축을 나타내는 선을 그립니다.
@@ -219,6 +227,31 @@ bool D3D12Gizmo::DrawAxisCap(
 	}
 
 	CheckReturn(mInitData.CommandObject->ExecuteDirectCommandList());
+
+	return true;
+}
+
+bool D3D12Gizmo::UpdateGizmoCB(const D3D12RenderPassUpdateContext& context) {
+	auto view = context.Camera.UnitViewMatrix;
+
+	auto det = XMMatrixDeterminant(view);
+	auto invView = XMMatrixInverse(&det, view);
+
+	auto proj = context.Camera.OrthoProjMatrix;
+	auto viewProj = XMMatrixMultiply(view, proj);
+
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	GizmoCB gizmoCB{
+		.View = XMMatrixTranspose(view),
+		.InvView = XMMatrixTranspose(invView),
+		.Proj = XMMatrixTranspose(proj),
+		.UnitViewProj = XMMatrixTranspose(viewProj),
+		.ViewportSize = Vec2(SwapChain->GetScreenViewport().Width, SwapChain->GetScreenViewport().Height),
+		.LineThickness = 48.f
+	};
+
+	context.FrameResourcePtr->GizmoCB.CopyCB(gizmoCB);
 
 	return true;
 }

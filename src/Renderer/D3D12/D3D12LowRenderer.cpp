@@ -12,8 +12,7 @@ D3D12LowRenderer::D3D12LowRenderer()
 	, mbDlssAvailable{}
 	, mDevice{}
 	, mCommandObject{}
-	, mDescriptorHeap{}
-	, mDepthStencilBuffer{} {}
+	, mDescriptorHeap{} {}
 
 D3D12LowRenderer::~D3D12LowRenderer() {}
 
@@ -35,18 +34,17 @@ bool D3D12LowRenderer::Initialize(
 	CheckReturn(CreateCommandObject());
 	CheckReturn(CreateDescriptorHeap());
 	CheckReturn(CreateSwapChain(width, height));
-	CheckReturn(CreateDepthStencilBuffer(
-		static_cast<unsigned>(mSwapChain->GetScreenViewport().Width),
-		static_cast<unsigned>(mSwapChain->GetScreenViewport().Height)));
+	CheckReturn(CreateDepthStencilBuffer());
 
 	CheckReturn(AllocateDescriptors());
 	if (mbDlssAvailable) {
-		mOutputDepth = std::make_unique<D3D12DepthStencilBuffer>();
+		const auto OutputDepth = RENDER_PASS_MANAGER->Get<D3D12OutputDepth>();
 		D3D12DepthStencilBuffer::InitData outputDepthData{
 			.Device = mDevice.get(), .Width = width, .Height = height
 		};
-		CheckReturn(mOutputDepth->Initialize(mDescriptorHeap.get(), &outputDepthData));
-		CheckReturn(mOutputDepth->AllocateDescriptors());
+
+		CheckReturn(OutputDepth->Initialize(mDescriptorHeap.get(), &outputDepthData));
+		CheckReturn(OutputDepth->AllocateDescriptors());
 	}
 
 	CheckReturn(mCommandObject->FlushDirectCommand());
@@ -55,10 +53,12 @@ bool D3D12LowRenderer::Initialize(
 }
 
 void D3D12LowRenderer::CleanUp() {
-	if (mSwapChain) {
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	if (SwapChain) {
 		// 렌더러가 큐를 비운 뒤, Streamline이 로드된 상태에서 DLSS와 Present 프록시를 해제합니다.
-		if (mSwapChain->IsDlssEnabled()) mStreamline.ReleaseDlssResources();
-		mSwapChain->ReleaseSwapChain();
+		if (SwapChain->IsDlssEnabled()) mStreamline.ReleaseDlssResources();
+		SwapChain->ReleaseSwapChain();
 	}
 	mStreamline.Shutdown();
 }
@@ -73,15 +73,22 @@ bool D3D12LowRenderer::OnResize(unsigned width, unsigned height) {
 }
 
 bool D3D12LowRenderer::Resize(unsigned width, unsigned height) {
-	if (mSwapChain->IsDlssEnabled())
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	if (SwapChain->IsDlssEnabled())
 		mStreamline.ReleaseDlssResources();
 
 	auto renderWidth = width;
 	auto renderHeight = height;
 	const bool dlssEnabled = mbDlssAvailable && mStreamline.ConfigureDlss(width, height, renderWidth, renderHeight);
-	CheckReturn(mSwapChain->ResizeOutput(width, height, renderWidth, renderHeight, dlssEnabled));
-	CheckReturn(mDepthStencilBuffer->OnResize(renderWidth, renderHeight));
-	if (dlssEnabled) CheckReturn(mOutputDepth->OnResize(width, height));
+	CheckReturn(SwapChain->ResizeOutput(width, height, renderWidth, renderHeight, dlssEnabled));
+
+	const auto RenderDepth = RENDER_PASS_MANAGER->Get<D3D12RenderDepth>();
+	CheckReturn(RenderDepth->OnResize(renderWidth, renderHeight));
+	if (dlssEnabled) {
+		const auto OutputDepth = RENDER_PASS_MANAGER->Get<D3D12OutputDepth>();
+		CheckReturn(OutputDepth->OnResize(width, height));
+	}
 
 #ifdef _DEBUG
 	ConsoleLog("DxRenderer resized (Width: {}, Height: {})", width, height);
@@ -115,7 +122,7 @@ bool D3D12LowRenderer::CreateDescriptorHeap() {
 }
 
 bool D3D12LowRenderer::CreateSwapChain(unsigned width, unsigned height) {
-	mSwapChain = std::make_unique<D3D12SwapChain>();
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
 
 	auto renderWidth = width;
 	auto renderHeight = height;
@@ -131,28 +138,33 @@ bool D3D12LowRenderer::CreateSwapChain(unsigned width, unsigned height) {
 		.Streamline = mbDlssAvailable ? &mStreamline : nullptr,
 		.DlssEnabled = dlssEnabled
 	};
-	CheckReturn(mSwapChain->Initialize(mDescriptorHeap.get(), &data));
-	mbDlssAvailable = mSwapChain->HasStreamlineSwapChain();
+
+	CheckReturn(SwapChain->Initialize(mDescriptorHeap.get(), &data));
+	mbDlssAvailable = SwapChain->HasStreamlineSwapChain();
 
 	return true;
 }
 
-bool D3D12LowRenderer::CreateDepthStencilBuffer(unsigned width, unsigned height) {
-	mDepthStencilBuffer = std::make_unique<D3D12DepthStencilBuffer>();
+bool D3D12LowRenderer::CreateDepthStencilBuffer() {
+	const auto RenderDepth = RENDER_PASS_MANAGER->Get<D3D12RenderDepth>();
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
 
 	D3D12DepthStencilBuffer::InitData data{
 		.Device = mDevice.get(),
-		.Width = width,
-		.Height = height
+		.Width = static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+		.Height = static_cast<UINT>(SwapChain->GetScreenViewport().Height)
 	};
-	CheckReturn(mDepthStencilBuffer->Initialize(mDescriptorHeap.get(), &data));
+	CheckReturn(RenderDepth->Initialize(mDescriptorHeap.get(), &data));
 
 	return true;
 }
 
 bool D3D12LowRenderer::AllocateDescriptors() {
-	CheckReturn(mSwapChain->AllocateDescriptors());
-	CheckReturn(mDepthStencilBuffer->AllocateDescriptors());	
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+	const auto RenderDepth = RENDER_PASS_MANAGER->Get<D3D12RenderDepth>();
+
+	CheckReturn(SwapChain->AllocateDescriptors());
+	CheckReturn(RenderDepth->AllocateDescriptors());
 
 	return true;
 }

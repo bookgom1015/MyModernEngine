@@ -43,30 +43,36 @@ public:
 	virtual void AddDebugColliderShape(const DebugColliderShape& shape);
 
 public:
-	void SetShaderDirectory(const std::wstring& directory) { mShaderDirectory = directory; }
-	void UpdateLights(const std::vector<LightData>& lights) { mLights = lights; }
-	void SetEditorCallbacks(std::function<void(const std::string&, std::uint64_t)> displayTexture, std::function<bool()> draw) {
-		mDisplayTexture = std::move(displayTexture);
-		mDrawEditor = std::move(draw);
-	}
 	void ClearRenderObjects();
+
 	void UpdateRenderObjects(ERenderObjectDomain::Type domain, const std::vector<RenderObjectDesc>& objects);
 
+protected:
+	void AddDisplayTexture(const std::string& name, std::uint64_t id);
+
 public:
+	__forceinline void SetShaderDirectory(const std::wstring& directory) noexcept;
+
+	__forceinline void UpdateLights(const std::vector<LightData>& lights) noexcept;
 	__forceinline void UpdateCamera(const RenderCameraDesc& desc) noexcept;
+
+	__forceinline void SetEditorCallbacks(
+		std::function<void(const std::string&, std::uint64_t)> displayTexture, 
+		std::function<bool()> draw) noexcept;
 
 protected:
 	bool mbCleanedUp;
 
 protected:
 	std::wstring mShaderDirectory;
+
 	std::vector<LightData> mLights;
+
 	std::function<void(const std::string&, std::uint64_t)> mDisplayTexture;
 	std::function<bool()> mDrawEditor;
-	void AddDisplayTexture(const std::string& name, std::uint64_t id) {
-		if (mDisplayTexture) mDisplayTexture(name, id);
-	}
+
 	RenderCameraDesc mCamera{};
+
 	std::array<std::vector<RenderObjectDesc>, ERenderObjectDomain::Count> mRenderObjectDescs;
 
 };

@@ -56,14 +56,14 @@ public:
 	virtual bool BuildRootSignatures() override;
 	virtual bool BuildPipelineStates() override;
 
-public:
-	__forceinline const std::vector<DebugLineVertex>& GetDebugLineVertices() const noexcept {
-		return mDebugLineVertices;
-	}
+	virtual bool Update(const D3D12RenderPassUpdateContext& context) override;
 
-	__forceinline void ClearDebugLines() noexcept {
-		mDebugLineVertices.clear();
-	}
+public:
+	__forceinline const std::vector<DebugLineVertex>& GetDebugLineVertices() const noexcept;
+	__forceinline void ClearDebugLines() noexcept;
+
+	__forceinline void AddDebugCollisionShape(const DebugColliderShape& shape);
+	__forceinline void ClearDebugCollisionShapes() noexcept;
 
 public:
 	void AddDebugLine(const Vec3& start, const Vec3& end, const Vec4& color);
@@ -84,6 +84,9 @@ public:
 		GpuResource* const pDepthBuffer, D3D12_CPU_DESCRIPTOR_HANDLE di_depthBuffer);
 
 private:
+	bool UpdateDebugLineVB(const D3D12RenderPassUpdateContext& context);
+
+private:
 	InitData mInitData;
 
 	std::array<Hash, Debug::Shader::Count> mShaderHashes;
@@ -92,6 +95,9 @@ private:
 	std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, Debug::PipelineState::Count> mPipelineStates;
 
 	std::vector<DebugLineVertex> mDebugLineVertices;
+	std::vector<DebugColliderShape> mDebugColliderShapes;
 };
 
 REGISTER_RENDER_PASS(D3D12Debug);
+
+#include "D3D12Debug.inl"

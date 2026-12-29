@@ -1,6 +1,6 @@
 #pragma once
 
-#include "D3D12RenderPass.hpp"
+#include "D3D12RenderPassManager.hpp"
 
 class D3D12DepthStencilBuffer : public D3D12RenderPass {
 public:
@@ -38,5 +38,11 @@ private:
 	D3D12DescriptorHeap::DescriptorAllocation mhDepthStencilBufferSrv;
 	D3D12DescriptorHeap::DescriptorAllocation mhDepthStencilBufferDsv;
 };
+
+class D3D12RenderDepth final : public D3D12DepthStencilBuffer {};
+class D3D12OutputDepth final : public D3D12DepthStencilBuffer {};
+
+REGISTER_MANUAL_RENDER_PASS(D3D12RenderDepth);
+REGISTER_MANUAL_RENDER_PASS(D3D12OutputDepth);
 
 #include "D3D12DepthStencilBuffer.inl"

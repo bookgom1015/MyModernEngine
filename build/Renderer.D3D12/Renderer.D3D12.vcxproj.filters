@@ -281,6 +281,9 @@
     <ClCompile Include="..\..\src\Renderer\D3D12\D3D12FrameResource.cpp">
       <Filter>00. Foundation\Frame Resource</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\Renderer\D3D12\D3D12FrameBufferUpdater.cpp">
+      <Filter>02. Resource</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\Renderer\D3D12\D3D12Util.hpp">
@@ -413,6 +416,9 @@
     </ClInclude>
     <ClInclude Include="..\..\include\Renderer\D3D12\D3D12FrameResource.hpp">
       <Filter>00. Foundation\Frame Resource</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Renderer\D3D12\D3D12FrameBufferUpdater.hpp">
+      <Filter>02. Resource</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
@@ -673,6 +679,12 @@
     </None>
     <None Include="..\..\include\Renderer\D3D12\D3D12FrameResource.inl">
       <Filter>00. Foundation\Frame Resource</Filter>
+    </None>
+    <None Include="..\..\include\Renderer\D3D12\D3D12Shadow.inl">
+      <Filter>04. RenderPass\05. Shadow</Filter>
+    </None>
+    <None Include="..\..\include\Renderer\D3D12\D3D12Debug.inl">
+      <Filter>04. RenderPass\Debug</Filter>
     </None>
   </ItemGroup>
 </Project>

@@ -31,7 +31,7 @@ private:
 	bool CreateCommandObject();
 	bool CreateDescriptorHeap();
 	bool CreateSwapChain(unsigned width, unsigned height);
-	bool CreateDepthStencilBuffer(unsigned width, unsigned height);
+	bool CreateDepthStencilBuffer();
 
 	bool AllocateDescriptors();
 
@@ -48,7 +48,4 @@ protected:
 	std::unique_ptr<D3D12Device> mDevice;
 	std::unique_ptr<D3D12CommandObject> mCommandObject;
 	std::unique_ptr<D3D12DescriptorHeap> mDescriptorHeap;
-	std::unique_ptr<D3D12SwapChain> mSwapChain;
-	std::unique_ptr<D3D12DepthStencilBuffer> mDepthStencilBuffer;
-	std::unique_ptr<D3D12DepthStencilBuffer> mOutputDepth;
 };

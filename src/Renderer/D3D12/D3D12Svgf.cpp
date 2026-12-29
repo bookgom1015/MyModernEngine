@@ -5,6 +5,7 @@
 
 #include "Renderer/D3D12/D3D12Device.hpp"
 #include "Renderer/D3D12/D3D12Util.hpp"
+#include "Renderer/D3D12/D3D12SwapChain.hpp"
 #include "Renderer/D3D12/D3D12ShaderManager.hpp"
 #include "Renderer/D3D12/D3D12FrameResource.hpp"
 #include "Renderer/D3D12/D3D12CommandObject.hpp"
@@ -478,6 +479,15 @@ bool D3D12Svgf::OnResize(unsigned width, unsigned height) {
 
 	CheckReturn(BuildResources());
 	CheckReturn(BuildDescriptors());
+
+	return true;
+}
+
+bool D3D12Svgf::Update(const D3D12RenderPassUpdateContext& context) {
+	CheckReturn(UpdateCalcLocalMeanVarianceCB(context));
+	CheckReturn(UpdateBlendWithCurrentFrameCB(context));
+	CheckReturn(UpdateCrossBilateralFilterCB(context));
+	CheckReturn(UpdateAtrousWaveletTransformFilterCB(context));
 
 	return true;
 }
@@ -1170,6 +1180,113 @@ bool D3D12Svgf::BuildDescriptors() {
 		mInitData.Device->CreateShaderResourceView(resource, &srvDesc, srv);
 		mInitData.Device->CreateUnorderedAccessView(resource, nullptr, &uavDesc, uav);
 	}
+
+	return true;
+}
+
+bool D3D12Svgf::UpdateCalcLocalMeanVarianceCB(const D3D12RenderPassUpdateContext& context) {
+	CalcLocalMeanVarianceCB localMeanCB{};
+
+	const auto& rtao = SHADER_ARGUMENT_MANAGER->RTAO;
+
+	const BOOL CheckboardRayGeneration = SHADER_ARGUMENT_MANAGER->RaytracingEnabled ?
+		rtao.CheckboardRayGeneration : FALSE;
+	const UINT PixelStepY = CheckboardRayGeneration ? 2 : 1;
+
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	localMeanCB.TextureDim = {
+		static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+		static_cast<UINT>(SwapChain->GetScreenViewport().Height) };
+	localMeanCB.KernelWidth = 9;
+	localMeanCB.KernelRadius = 9 >> 1;
+	localMeanCB.CheckerboardSamplingEnabled = CheckboardRayGeneration;
+	localMeanCB.EvenPixelActivated = rtao.CheckerboardGenerateRaysForEvenPixels;
+	localMeanCB.PixelStepY = PixelStepY;
+
+	context.FrameResourcePtr->CalcLocalMeanVarianceCB.CopyCB(localMeanCB);
+
+	return true;
+}
+
+bool D3D12Svgf::UpdateBlendWithCurrentFrameCB(const D3D12RenderPassUpdateContext& context) {
+	BlendWithCurrentFrameCB blendFrameCB{};
+
+	const auto raytracing = SHADER_ARGUMENT_MANAGER->RaytracingEnabled;
+
+	const auto& rtao = SHADER_ARGUMENT_MANAGER->RTAO;
+	const auto& blend = rtao.BlendWithCurrentFrame;
+
+	blendFrameCB.StdDevGamma = blend.StdDevGamma;
+	blendFrameCB.ClampCachedValues = blend.UseClamping;
+	blendFrameCB.ClampingMinStdDevTolerance = blend.MinStdDevTolerance;
+
+	blendFrameCB.ClampDifferenceToTsppScale = blend.ClampDifferenceToTSPPScale;
+	blendFrameCB.ForceUseMinSmoothingFactor = FALSE;
+	blendFrameCB.MinSmoothingFactor = 1.f / rtao.MaxTSPP;
+	blendFrameCB.MinTsppToUseTemporalVariance = blend.MinTSPPToUseTemporalVariance;
+
+	blendFrameCB.BlurStrengthMaxTspp = blend.LowTSPPMaxTSPP;
+	blendFrameCB.BlurDecayStrength = blend.LowTSPPDecayConstant;
+	blendFrameCB.CheckerboardEnabled = raytracing ? rtao.CheckboardRayGeneration : FALSE;
+	blendFrameCB.CheckerboardEvenPixelActivated = raytracing ?
+		rtao.CheckerboardGenerateRaysForEvenPixels : FALSE;
+
+	context.FrameResourcePtr->BlendWithCurrentFrameCB.CopyCB(blendFrameCB);
+
+	return true;
+}
+
+bool D3D12Svgf::UpdateCrossBilateralFilterCB(const D3D12RenderPassUpdateContext& context) {
+	CrossBilateralFilterCB filterCB{};
+
+	filterCB.DepthNumMantissaBits = D3D12Util::NumMantissaBitsInFloatFormat(16);
+	filterCB.DepthSigma = 1.f;
+
+	context.FrameResourcePtr->CrossBilateralFilterCB.CopyCB(filterCB);
+
+	return true;
+}
+
+bool D3D12Svgf::UpdateAtrousWaveletTransformFilterCB(const D3D12RenderPassUpdateContext& context) {
+	AtrousWaveletTransformFilterCB filterCB{};
+
+	const auto SwapChain = RENDER_PASS_MANAGER->Get<D3D12SwapChain>();
+
+	const auto& rtao = SHADER_ARGUMENT_MANAGER->RTAO;
+	const auto& atrous = rtao.AtrousWaveletTransformFilter;
+
+	filterCB.TextureDim = {
+		static_cast<UINT>(SwapChain->GetScreenViewport().Width),
+		static_cast<UINT>(SwapChain->GetScreenViewport().Height) };
+	filterCB.DepthWeightCutoff = atrous.DepthWeightCutoff;
+	filterCB.UsingBilateralDownsamplingBuffers = FALSE;
+
+	// 적응형 커널 반경에 적용할 회전을 설정합니다.
+	FLOAT kernelRadiusLerfCoef = 0;
+	if (atrous.KernelRadiusRotateKernelEnabled) {
+		static UINT frameID = 0;
+		UINT i = frameID++ % atrous.KernelRadiusRotateKernelNumCycles;
+		kernelRadiusLerfCoef = i / static_cast<FLOAT>(atrous.KernelRadiusRotateKernelNumCycles);
+	}
+
+	filterCB.UseAdaptiveKernelSize = atrous.UseAdaptiveKernelSize;
+	filterCB.KernelRadiusLerfCoef = kernelRadiusLerfCoef;
+	filterCB.MinKernelWidth = atrous.FilterMinKernelWidth;
+	filterCB.MaxKernelWidth = static_cast<UINT>((atrous.FilterMaxKernelWidthPercentage / 100.f)
+		* static_cast<UINT>(SwapChain->GetScreenViewport().Height));
+
+	filterCB.PerspectiveCorrectDepthInterpolation = atrous.PerspectiveCorrectDepthInterpolation;
+	filterCB.MinVarianceToDenoise = atrous.MinVarianceToDenoise;
+
+	filterCB.ValueSigma = atrous.ValueSigma;
+	filterCB.DepthSigma = atrous.DepthSigma;
+	filterCB.NormalSigma = atrous.NormalSigma;
+	filterCB.FovY = context.Camera.FovY;
+
+	filterCB.DepthNumMantissaBits = D3D12Util::NumMantissaBitsInFloatFormat(16);
+
+	context.FrameResourcePtr->AtrousWaveletTransformFilterCB.CopyCB(filterCB);
 
 	return true;
 }

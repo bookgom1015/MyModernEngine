@@ -29,11 +29,19 @@ void Renderer::UpdateReflectionProbe(ReflectionProbeID id, const ReflectionProbe
 void Renderer::RemoveReflectionProbe(const ReflectionProbeID& id) {}
 
 void Renderer::AddDebugColliderShape(const DebugColliderShape& shape) {}
+
 void Renderer::ClearRenderObjects() {
-	for (auto& objects : mRenderObjectDescs) objects.clear();
+	for (auto& objects : mRenderObjectDescs) 
+		objects.clear();
 }
 
 void Renderer::UpdateRenderObjects(ERenderObjectDomain::Type domain, const std::vector<RenderObjectDesc>& objects) {
 	assert(domain >= 0 && domain < ERenderObjectDomain::Count);
+
 	mRenderObjectDescs[domain] = objects;
+}
+
+void Renderer::AddDisplayTexture(const std::string& name, std::uint64_t id) {
+	if (mDisplayTexture) 
+		mDisplayTexture(name, id);
 }

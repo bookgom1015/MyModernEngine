@@ -110,6 +110,7 @@
     <ClCompile Include="..\..\src\Renderer\D3D12\D3D12Dof.cpp" />
     <ClCompile Include="..\..\src\Renderer\D3D12\D3D12EnvironmentManager.cpp" />
     <ClCompile Include="..\..\src\Renderer\D3D12\D3D12EyeAdaption.cpp" />
+    <ClCompile Include="..\..\src\Renderer\D3D12\D3D12FrameBufferUpdater.cpp" />
     <ClCompile Include="..\..\src\Renderer\D3D12\D3D12FrameResource.cpp" />
     <ClCompile Include="..\..\src\Renderer\D3D12\D3D12GammaCorrection.cpp" />
     <ClCompile Include="..\..\src\Renderer\D3D12\D3D12GBuffer.cpp" />
@@ -160,6 +161,7 @@
     <ClInclude Include="..\..\include\Renderer\D3D12\D3D12Dof.hpp" />
     <ClInclude Include="..\..\include\Renderer\D3D12\D3D12EnvironmentManager.hpp" />
     <ClInclude Include="..\..\include\Renderer\D3D12\D3D12EyeAdaption.hpp" />
+    <ClInclude Include="..\..\include\Renderer\D3D12\D3D12FrameBufferUpdater.hpp" />
     <ClInclude Include="..\..\include\Renderer\D3D12\D3D12FrameResource.hpp" />
     <ClInclude Include="..\..\include\Renderer\D3D12\D3D12GammaCorrection.hpp" />
     <ClInclude Include="..\..\include\Renderer\D3D12\D3D12GBuffer.hpp" />
@@ -222,6 +224,7 @@
     <None Include="..\..\assets\Shader\ShaderStructures.hlsli" />
     <None Include="..\..\include\Renderer\D3D12\D3D12BlurFilter.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12CommandObject.inl" />
+    <None Include="..\..\include\Renderer\D3D12\D3D12Debug.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12DepthStencilBuffer.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12Device.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12EnvironmentManager.inl" />
@@ -232,6 +235,7 @@
     <None Include="..\..\include\Renderer\D3D12\D3D12RenderPassManager.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12ShaderManager.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12ShaderTable.inl" />
+    <None Include="..\..\include\Renderer\D3D12\D3D12Shadow.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12Ssr.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12SwapChain.inl" />
     <None Include="..\..\include\Renderer\D3D12\D3D12Texture.inl" />

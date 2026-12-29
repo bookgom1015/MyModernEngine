@@ -163,6 +163,8 @@ public:
 	virtual bool BuildPipelineStates() override;
 	virtual bool AllocateDescriptors() override;
 
+	virtual bool Update(const D3D12RenderPassUpdateContext& context) override;
+
 public:
 	__forceinline GpuResource* GetBrdfLutMap() const noexcept;
 	__forceinline D3D12_GPU_DESCRIPTOR_HANDLE GetBrdfLutMapSrv() const noexcept;
@@ -197,7 +199,7 @@ public:
 	void UpdateReflectionProbe(ReflectionProbeID id, const ReflectionProbeDesc& desc);
 	void RemoveReflectionProbe(ReflectionProbeID id);
 
-	ReflectionProbeDesc* GetReflectionProbe(ReflectionProbeID id)									;
+	ReflectionProbeDesc* GetReflectionProbe(ReflectionProbeID id);
 	const ReflectionProbeDesc* GetReflectionProbe(ReflectionProbeID id) const;
 
 	ReflectionProbeDesc* GetReflectionProbe(size_t index);
@@ -266,6 +268,9 @@ private:
 
 	bool ContainsBox(const ReflectionProbeDesc& probe, const Vec3& pos) const;
 	bool ContainsSphere(const ReflectionProbeDesc& probe, const Vec3& pos) const;
+
+	bool UpdateProjectToCubeCB(const D3D12RenderPassUpdateContext& context);
+	bool UpdateProbeSB(const D3D12RenderPassUpdateContext& context);
 
 private:
 	InitData mInitData;

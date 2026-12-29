@@ -150,6 +150,8 @@ public:
 
 	static UINT NumMantissaBitsInFloatFormat(UINT floatFormatBitLength);
 
+	static Vec3 CalcUpVector(const Vec3& dir);
+
 public:
 	__forceinline static UINT CeilDivide(UINT value, UINT divisor);
 

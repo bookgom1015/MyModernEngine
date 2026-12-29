@@ -13,7 +13,7 @@ public:
 	bool BuildShaderTables(unsigned numRitems);
 
 	bool OnResize(unsigned width, unsigned height);
-	bool Update();
+	bool Update(const D3D12RenderPassUpdateContext& context);
 
 public:
 	template <typename T>
@@ -22,10 +22,15 @@ public:
 
 	template <typename T>
 		requires std::is_base_of_v<D3D12RenderPass, T>
+	__forceinline void Add2();
+
+	template <typename T>
+		requires std::is_base_of_v<D3D12RenderPass, T>
 	__forceinline T* Get();
 
 private:
 	std::unordered_map<std::type_index, std::unique_ptr<D3D12RenderPass>> mRenderPasses;
+	std::unordered_map<std::type_index, std::unique_ptr<D3D12RenderPass>> mManualRenderPasses;
 };
 
 #include "D3D12RenderPassManager.inl"
@@ -39,6 +44,17 @@ private:
         struct __Type##Register {                           \
             __Type##Register() {                            \
                 RENDER_PASS_MANAGER->Add<__Type>();			\
+            }                                               \
+        };                                                  \
+        static __Type##Register global_##__Type##Register;	\
+    }
+
+
+#define REGISTER_MANUAL_RENDER_PASS(__Type)                 \
+    namespace {                                             \
+        struct __Type##Register {                           \
+            __Type##Register() {                            \
+                RENDER_PASS_MANAGER->Add2<__Type>();		\
             }                                               \
         };                                                  \
         static __Type##Register global_##__Type##Register;	\

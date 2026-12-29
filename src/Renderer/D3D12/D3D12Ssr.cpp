@@ -181,6 +181,12 @@ bool D3D12Ssr::OnResize(unsigned width, unsigned height) {
 	return true;
 }
 
+bool D3D12Ssr::Update(const D3D12RenderPassUpdateContext& context) {
+	CheckReturn(UpdateScreenSpaceReflectionCB(context));
+
+	return true;
+}
+
 bool D3D12Ssr::Run(
 	D3D12FrameResource* const pFrameResource
 	, D3D12_VIEWPORT viewport, D3D12_RECT scissorRect
@@ -334,6 +340,24 @@ bool D3D12Ssr::BuildDescriptors() {
 			&rtvDesc,
 			mpDescHeap->GetCpuHandle(mhRtvs[i]));
 	}
+
+	return true;
+}
+
+bool D3D12Ssr::UpdateScreenSpaceReflectionCB(const D3D12RenderPassUpdateContext& context) {
+	ScreenSpaceReflectionCB ssrCB{};
+
+	ssrCB.RayLength = SHADER_ARGUMENT_MANAGER->SSR.RayLength;
+	ssrCB.NoiseIntensity = SHADER_ARGUMENT_MANAGER->SSR.NoiseIntensity;
+	ssrCB.StepCount = SHADER_ARGUMENT_MANAGER->SSR.StepCount;
+	ssrCB.BackStepCount = SHADER_ARGUMENT_MANAGER->SSR.BackStepCount;
+
+	ssrCB.DepthThreshold = SHADER_ARGUMENT_MANAGER->SSR.DepthThreshold;
+	ssrCB.Thickness = SHADER_ARGUMENT_MANAGER->SSR.Thickness;
+	ssrCB.Resolution = SHADER_ARGUMENT_MANAGER->SSR.Resolution;
+	ssrCB.MaxDistance = SHADER_ARGUMENT_MANAGER->SSR.MaxDistance;
+
+	context.FrameResourcePtr->ScreenSpaceReflectionCB.CopyCB(ssrCB);
 
 	return true;
 }

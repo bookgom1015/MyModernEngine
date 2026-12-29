@@ -65,7 +65,10 @@ public:
 	virtual bool CompileShaders() override;
 	virtual bool BuildRootSignatures() override;
 	virtual bool BuildPipelineStates() override;
+
 	virtual bool OnResize(unsigned width, unsigned height) override;
+
+	virtual bool Update(const D3D12RenderPassUpdateContext& context) override;
 
 public:
 	bool DrawAxisLine(
@@ -81,6 +84,8 @@ public:
 		GpuResource* const pDepthBuffer,
 		D3D12_CPU_DESCRIPTOR_HANDLE dio_depthBuffer);
 
+private:
+	bool UpdateGizmoCB(const D3D12RenderPassUpdateContext& context);
 
 private:
 	InitData mInitData;

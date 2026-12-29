@@ -1,4 +1,4 @@
-#include "Renderer\D3D12\pch.h"
+#include "Renderer/D3D12/pch.h"
 #include "Renderer/D3D12/D3D12RenderPass.hpp"
 
 #include "Renderer/D3D12/D3D12Device.hpp"
@@ -32,4 +32,4 @@ bool D3D12RenderPass::BuildShaderTables(unsigned numRitems) { return true; }
 
 bool D3D12RenderPass::OnResize(unsigned width, unsigned height) { return true; }
 
-bool D3D12RenderPass::Update() { return true; }
+bool D3D12RenderPass::Update(const D3D12RenderPassUpdateContext& context) { return true; }

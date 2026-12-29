@@ -217,6 +217,7 @@ public:
 	virtual bool AllocateDescriptors() override;
 
 	virtual bool OnResize(unsigned width, unsigned height) override;
+	virtual bool Update(const D3D12RenderPassUpdateContext& context) override;
 
 public:
 	bool CalculateDepthParticalDerivative(
@@ -293,6 +294,11 @@ public:
 private:
 	bool BuildResources();
 	bool BuildDescriptors();
+
+	bool UpdateCalcLocalMeanVarianceCB(const D3D12RenderPassUpdateContext& context);
+	bool UpdateBlendWithCurrentFrameCB(const D3D12RenderPassUpdateContext& context);
+	bool UpdateCrossBilateralFilterCB(const D3D12RenderPassUpdateContext& context);
+	bool UpdateAtrousWaveletTransformFilterCB(const D3D12RenderPassUpdateContext& context);
 
 private:
 	InitData mInitData;

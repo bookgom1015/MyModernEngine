@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Renderer/D3D12/D3D12RenderPass.hpp"
+#include "Renderer/D3D12/D3D12RenderPassManager.hpp"
 
 struct LogFile;
 
@@ -33,20 +33,14 @@ public:
 		D3D12DescriptorHeap* const pDescHeap,
 		void* const pData) override;
 
+public:
 	virtual bool AllocateDescriptors() override;
 	virtual bool OnResize(unsigned width, unsigned height) override;
-	bool ResizeOutput(unsigned width, unsigned height, unsigned renderWidth, unsigned renderHeight, bool dlssEnabled);
-	void ReleaseSwapChain();
-	bool IsDlssEnabled() const { return mbDlssEnabled; }
-	bool HasStreamlineSwapChain() const { return mInitData.Streamline != nullptr; }
-	const D3D12_VIEWPORT& GetOutputViewport() const { return mOutputViewport; }
-	const D3D12_RECT& GetOutputScissorRect() const { return mOutputScissor; }
-	GpuResource* GetDlssOutput() const { return mDlssOutput.get(); }
-	GpuResource* GetDlssDepth() const { return mDlssDepth.get(); }
-	D3D12_CPU_DESCRIPTOR_HANDLE GetDlssDepthRtv() const { return mpDescHeap->GetCpuHandle(mhDlssDepthRtv); }
-	D3D12_GPU_DESCRIPTOR_HANDLE GetDlssOutputSrv() const { return mpDescHeap->GetGpuHandle(mhDlssOutputSrv); }
 
 public:
+	bool ResizeOutput(unsigned width, unsigned height, unsigned renderWidth, unsigned renderHeight, bool dlssEnabled);
+	void ReleaseSwapChain();
+
 	bool ReadyToPresent(D3D12FrameResource* const pFrameResource);
 	bool Present(bool bAllowTearing);
 	void NextBackBuffer();
@@ -72,6 +66,18 @@ public:
 
 	__forceinline GpuResource* GetSceneMapCopy() const;
 	__forceinline D3D12_GPU_DESCRIPTOR_HANDLE GetSceneMapCopySrv() const;
+
+	__forceinline bool IsDlssEnabled() const;
+	__forceinline bool HasStreamlineSwapChain() const;
+
+	__forceinline const D3D12_VIEWPORT& GetOutputViewport() const;
+	__forceinline const D3D12_RECT& GetOutputScissorRect() const;
+
+	__forceinline GpuResource* GetDlssOutput() const;
+	__forceinline GpuResource* GetDlssDepth() const;
+
+	__forceinline D3D12_CPU_DESCRIPTOR_HANDLE GetDlssDepthRtv() const;
+	__forceinline D3D12_GPU_DESCRIPTOR_HANDLE GetDlssOutputSrv() const;
 
 private:
 	bool CreateSwapChain();
@@ -114,5 +120,7 @@ private:
 
 	UINT mCurrBackBuffer{};
 };
+
+REGISTER_MANUAL_RENDER_PASS(D3D12SwapChain);
 
 #include "D3D12SwapChain.inl"
